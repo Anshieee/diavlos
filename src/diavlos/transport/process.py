@@ -193,8 +193,8 @@ def _kill_session(leader: int) -> None:
     except ProcessLookupError:
         pass
     except PermissionError:
-        # macOS reports this too for a group of processes that were killed but not reaped.
-        if leader not in killed - refused:
+        # macOS reports this too for a group in which every process has ended but isn't reaped.
+        if sys.platform != "darwin" or leader in refused:
             raise
 
 

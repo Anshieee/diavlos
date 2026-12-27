@@ -18,7 +18,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from diavlos.transport.process import run_process
-from tests.processes import OWN_GROUP, SETSID, is_running
+from tests.processes import OWN_GROUP, SETSID, end_session, is_running
 
 
 async def test_captures_streams_and_status() -> None:
@@ -148,6 +148,18 @@ async def test_timeout_of_unkillable_child(
         await run_process(["sleep", "1"], timeout=0.2, group=True)
 
     assert time.monotonic() - started < 1
+
+
+def test_ended_leader_is_no_error() -> None:
+    with subprocess.Popen(["true"], start_new_session=True, stdout=subprocess.PIPE) as leader:
+        assert leader.stdout is not None
+        leader.stdout.read()
+        time.sleep(0.5)  # it has ended, and nothing has reaped it
+        if sys.platform == "darwin":
+            with pytest.raises(PermissionError):
+                os.killpg(leader.pid, signal.SIGKILL)
+
+        end_session(leader.pid)
 
 
 async def test_timeout_during_cancellation() -> None:
