@@ -5,6 +5,7 @@ import shlex
 import shutil
 import socket
 import subprocess
+import sys
 import uuid
 from collections.abc import Awaitable, Callable, Iterator, Sequence
 from contextlib import suppress
@@ -178,6 +179,8 @@ def sshfs_config(capability: str) -> SSHFSConfig:
             port=int(os.environ.get("DIAVLOS_TEST_SSHFS_PORT", "22")),
             identity_file=os.environ.get("DIAVLOS_TEST_SSHFS_IDENTITY_FILE"),
             known_hosts_file=os.environ.get("DIAVLOS_TEST_SSHFS_KNOWN_HOSTS_FILE"),
+            # Every user of a Mac can read a mount, and Diavlos wants that accepted.
+            options=("allow_other",) if sys.platform == "darwin" else (),
         )
     except (MountConfigurationError, ValueError) as exc:
         pytest.skip(f"{capability} unavailable: invalid SSHFS environment: {exc}")

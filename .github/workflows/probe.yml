@@ -10,49 +10,5 @@ permissions:
   contents: read
 
 jobs:
-  fuse:
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - name: Prepare SSH
-        run: |
-          sudo launchctl load -w /System/Library/LaunchDaemons/ssh.plist
-          install -d -m 700 ~/.ssh; ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519
-          cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys; chmod 600 ~/.ssh/authorized_keys; chmod go-w ~
-          ssh-keyscan localhost >> ~/.ssh/known_hosts
-          ssh -o BatchMode=yes localhost true
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install FUSE-T
-        run: |
-          brew tap macos-fuse-t/homebrew-cask
-          brew trust macos-fuse-t/homebrew-cask
-          brew install --cask fuse-t fuse-t-sshfs
-      - name: Look
-        timeout-minutes: 6
-        run: |
-          set +e
-          tag=diavlos-0123456789abcdef0123456789abcdef
-          mkdir -p ~/src; echo secret > ~/src/file; chmod 600 ~/src/file; echo open > ~/src/open; mkdir -m 755 /tmp/dst
-          m() { sshfs -o BatchMode=yes -o rw -o volname=$tag "$@" localhost:$HOME/src /tmp/dst; echo "mount rc=$?"; }
-          for o in "" "-o allow_other" "-o default_permissions"; do
-            echo "== other user, options: $o"; m $o
-            ls -la /tmp/dst
-            sudo -u nobody cat /tmp/dst/file; echo "nobody 600 rc=$?"
-            sudo -u nobody cat /tmp/dst/open; echo "nobody 644 rc=$?"
-            sudo -u nobody ls /tmp/dst; echo "nobody ls rc=$?"
-            sudo cat /tmp/dst/file; echo "root rc=$?"
-            sudo lsof -nP -a -c go-nfs -i; sudo lsof -nP -a -c go-nfs -U
-            mount | grep dst; nfsstat -m /tmp/dst
-            umount /tmp/dst; echo "umount rc=$?"; sleep 1
-          done
-          echo "== bounded probe of a stopped sshfs"; m
-          pkill -STOP sshfs
-          PYTHONPATH=src python3 -c 'from diavlos.macos_host import timeout_fallback as t; print(t("timeout"))' > "$RUNNER_TEMP/t.sh"; head -c 80 "$RUNNER_TEMP/t.sh"
-          . "$RUNNER_TEMP/t.sh"
-          date +%s; timeout 3 cat /tmp/dst/file; echo "cat rc=$?"; date +%s; timeout 3 stat -- /tmp/dst; echo "stat rc=$?"; date +%s
-          pkill -CONT sshfs; umount /tmp/dst; echo "umount rc=$?"
-          true
   macos:
     uses: ./.github/workflows/macos.yml

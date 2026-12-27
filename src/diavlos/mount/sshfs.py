@@ -117,7 +117,8 @@ class SSHFSProvider(MountProvider):
         """Verify required destination commands and select an unmount utility.
 
         Raises:
-            MountSetupError: If a command is missing, or capability inspection fails.
+            MountSetupError: If a command is missing, or capability inspection fails, or the
+                destination runs macOS and the configuration has no `allow_other`.
         """
         try:
             output = await self._transport.run(self._capability_command())
@@ -137,6 +138,7 @@ class SSHFSProvider(MountProvider):
             msg = f"Destination is missing required SSHFS capability: {', '.join(missing)}"
             raise MountSetupError(msg)
         if on_macos:
+            self._require_shared_mount()
             return
 
         self._unmount_command = next(
@@ -278,6 +280,23 @@ class SSHFSProvider(MountProvider):
                         "Unmounted %r after %d attempts; it was in use", mount_path, attempts
                     )
                 return
+
+    def _require_shared_mount(self) -> None:
+        """Require the option that accepts what FUSE-T does in any case.
+
+        FUSE-T serves a mount over NFS on the loopback, so every user of the Mac can read the files
+        of the caller through it, also a file that only its owner can read.
+
+        Raises:
+            MountSetupError: If the configuration has no `allow_other`.
+        """
+        options = self._config.options if self._config is not None else ()
+        if "allow_other" not in {option.casefold() for option in options}:
+            msg = (
+                "On a macOS session host, every local user can read an SSHFS mount; add "
+                "`allow_other` to the options of SSHFSConfig to accept that"
+            )
+            raise MountSetupError(msg)
 
     def _capability_command(self) -> str:
         """Render a sentinel-producing command-presence inspection.

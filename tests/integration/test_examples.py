@@ -182,6 +182,8 @@ async def test_mounts_example_mounts_and_unmounts(
         options += ["--identity-file", config.identity_file]
     if config.known_hosts_file is not None:
         options += ["--known-hosts-file", config.known_hosts_file]
+    if "allow_other" in config.options:
+        options += ["--allow-other"]
 
     await run_example(
         monkeypatch,

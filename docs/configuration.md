@@ -68,7 +68,8 @@ its own `PATH`, and no class variable names them: `sh`, `mkdir`, `rmdir`, `rm`, 
 `printf`, `head`, `tail`, `tee`, `wc`, `ls`, `mkfifo`, `find`, `sleep`, `id`, `sed`, `cut`, `grep`,
 and `base64`. All except `base64` are POSIX utilities.
 
-If the host has no `timeout`, as on macOS, `/usr/bin/perl` replaces it. A path that you set in
+On macOS, Diavlos does not use `findmnt_executable`, `ss_executable`, or `unmount_executables`. If
+the host has no `timeout`, as on macOS, `/usr/bin/perl` replaces it. A path that you set in
 `timeout_executable` gets no replacement.
 
 The directory checks for mounts also take `timeout` from `PATH`. `timeout_executable` applies only

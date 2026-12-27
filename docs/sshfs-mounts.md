@@ -34,8 +34,10 @@ connection works.
 
 The **session host** needs:
 
-- Linux, with FUSE available to the session user. On macOS, a mount fails with `MountSetupError`.
-- `sshfs`, `timeout`, `findmnt`, `stat`, and `fusermount3` or `fusermount` on `PATH`.
+- Linux, with FUSE available to the session user, or macOS with FUSE-T. See
+  [macOS session hosts](#macos-session-hosts).
+- `sshfs` on `PATH`. Linux also needs `timeout`, `findmnt`, `stat`, and `fusermount3` or
+  `fusermount`.
 - Permission to mount, and write access to the target directories.
 - An SSH key for the caller, and a `known_hosts` entry for the caller. See
   [Host keys](#host-keys).
@@ -63,6 +65,40 @@ Add the host key of the caller to the `known_hosts` file of the session host use
 
 A `KnownHostsCommand` or `HostKeyAlias` in the ssh_config of the session host still applies. Keep
 both out of the configuration that applies to the caller.
+
+### macOS session hosts
+
+On macOS, install `sshfs` from [FUSE-T](https://www.fuse-t.org/), which needs no kernel extension:
+
+```shell
+brew tap macos-fuse-t/homebrew-cask
+brew install --cask fuse-t fuse-t-sshfs
+```
+
+It installs `/usr/local/bin/sshfs`. A command over SSH does not have that directory on its `PATH`. See
+[macOS session hosts](requirements.md#macos-session-hosts) for how to extend it.
+
+> **Caution:** Every local user of the Mac can read the files of the caller through a FUSE-T mount,
+> and write to them if the mount is read-write. This includes files that only their owner can read.
+> FUSE-T serves the mount over NFS on the loopback of the Mac and does not check the user. A private
+> parent directory hides the mount point, but not that server.
+
+Diavlos therefore mounts onto a macOS host only if the configuration accepts this with `allow_other`.
+Without it, the mount fails with `MountSetupError`:
+
+```python
+config = SSHFSConfig(source_host="developer@caller.example", options=("allow_other",))
+```
+
+These differences also apply:
+
+- Docker sessions cannot have mounts, because their containers run in a virtual machine that does not
+  see the mounts of the Mac.
+- `sshfs` does not exit if it cannot connect or the source does not exist. Diavlos stops it after 30
+  seconds. To change that limit, set `SSHFSProvider.macos_mount_timeout_seconds`. The error does not
+  say why ssh failed.
+- macOS caches the attributes of a mount for up to a minute, so a connection that hangs can be
+  reported as healthy for that time.
 
 ## Usage
 
@@ -172,17 +208,16 @@ session host or a manual `umount`, the record of a tmux or dtach session still n
 newer session or the user can then mount something else there.
 
 Before each mount, Diavlos records a random tag, `diavlos-<32 hex digits>`, and passes it to sshfs
-as `-o fsname=<tag>`. The mount table of the session host then shows the tag as the source of the
+as `-o fsname=<tag>`, and on macOS also as `-o volname=<tag>`. The mount table of the session host then shows the tag as the source of the
 mount, in place of `user@host:path`. A later process reads the source with
-`findmnt -o SOURCE --mountpoint <path>`.
+`findmnt -o SOURCE --mountpoint <path>`, or with a system call on macOS.
 
 The tag is recorded before the mount exists, so a crash between the mount and the next record leaves
 no unnamed mount. The mount ID of the kernel cannot identify a mount. Linux gives a new mount the
 lowest free ID, so a mount made after another one was unmounted often gets the same ID.
 
 Every local user can read the mount table. The tag therefore shows which mount Diavlos made, not who
-made a mount. See [SECURITY.md](../SECURITY.md#known-limits). Mount identity needs Linux and
-`findmnt`, which the session host already needs.
+made a mount. See [SECURITY.md](../SECURITY.md#known-limits).
 
 ### Release and the tag
 
@@ -216,6 +251,8 @@ staged mount of a Docker session is never restored. A new tag would need a new m
 container does not bind that point.
 
 ## Docker sessions
+
+This section applies to Docker hosts that run Linux. On macOS, a Docker session cannot have mounts.
 
 A Docker session mounts each source on the session host and binds it into the container at the
 declared `target_path`, with the declared access mode:

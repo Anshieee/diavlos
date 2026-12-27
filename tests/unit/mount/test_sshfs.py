@@ -179,10 +179,20 @@ async def test_required_capabilities() -> None:
     assert "__DIAVLOS_CAPABILITY__" in transport.run.call_args.args[0]
 
 
+async def test_macos_mount_needs_consent() -> None:
+    """Every user of a Mac can read a FUSE-T mount, even a file that only its owner can read."""
+    transport = MagicMock(spec=Transport)
+    transport.run.return_value = "__DIAVLOS_MACOS__\n__DIAVLOS_CAPABILITY__:sshfs\n"
+    config = SSHFSConfig("alice@caller", options=("allow_root",))
+
+    with pytest.raises(MountSetupError, match="allow_other"):
+        await SSHFSProvider(transport, config).check_capabilities()
+
+
 async def test_macos_needs_only_sshfs() -> None:
     transport = MagicMock(spec=Transport)
     transport.run.return_value = "__DIAVLOS_MACOS__\n__DIAVLOS_CAPABILITY__:sshfs\n"
-    provider = SSHFSProvider(transport, SSHFSConfig("alice@caller"))
+    provider = SSHFSProvider(transport, SSHFSConfig("alice@caller", options=("allow_other",)))
 
     await provider.check_capabilities()
 

@@ -82,8 +82,8 @@ DIAVLOS_TEST_SSHFS_SOURCE_PATH=/tmp/diavlos-source \
 uv run pytest --run-integration -m sshfs -rs
 ```
 
-Before a test runs, the fixture checks the session host for `sshfs`, `timeout`, `findmnt`, `stat`,
-and `fusermount3` or `fusermount`. It then mounts and unmounts the source once. If a program is
+Before a test runs, the fixture checks the session host for `sshfs` and, on Linux, for `timeout`,
+`findmnt`, `stat`, and `fusermount3` or `fusermount`. It then mounts and unmounts the source once. If a program is
 missing or the mount fails, the test is skipped with that reason.
 
 The Docker case also probes an `allow_root` mount, which needs `user_allow_other` in
@@ -117,9 +117,9 @@ The workflow installs tmux, dtach, and SSHFS, pulls the test image, and configur
 the runner. The runner is thus the SSH host, the Docker host, and the caller. The workflow fails if a
 test is skipped, because a skip means that the runner lacks something.
 
-The macos workflow runs the tests that need neither Docker nor SSHFS on a macOS runner. It runs for
-each push to a pull request or to `main`, and on demand. It installs tmux and dtach with Homebrew,
-puts them on the `PATH` of SSH commands, and turns on the SSH server of the runner. It also fails if
+The macos workflow runs the tests that do not need Docker on a macOS runner. It runs for each push to
+a pull request or to `main`, and on demand. It installs tmux, dtach, and FUSE-T with Homebrew, puts
+tmux and dtach on the `PATH` of SSH commands, and turns on the SSH server of the runner. It also fails if
 one of these tests is skipped. Docker cannot run there, because the arm64 runners do not support
 virtual machines.
 

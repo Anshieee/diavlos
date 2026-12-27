@@ -339,9 +339,11 @@ the configured forwardings also clears those on the command line.
 
 - Late forwards are tunneled to the network address of the container.
 - A rebuild of the session moves any tunnel whose container target changed.
-- Reverse forwards listen on the gateway of the container.
-- Diavlos accepts such a reverse forward only after `ss` confirms that sshd bound it to the
-  gateway. sshd can ignore the requested address and still report success.
+- Reverse forwards listen on the gateway of the container. On a Mac, the gateway is in a virtual
+  machine, so they listen on the loopback of the Mac, which containers reach as
+  `host.docker.internal`.
+- Diavlos accepts such a reverse forward only after `ss`, or `netstat` on a Mac, confirms that
+  sshd bound it to that address. sshd can ignore the requested address and still report success.
 
 ## Asyncio and cancellation
 
@@ -468,7 +470,7 @@ or of the lock.
 | `concurrency.py` | `map_bounded`, `call_in_thread`, `settled`, `was_abandoned`, and `within`. See [the notes below](#the-concurrency-helpers). |
 | `container_options.py` | `ContainerOptions`: typed container settings of a Docker session. Its `extra` Docker SDK arguments override them, except the arguments that Diavlos sets to own the container. Does not import the SDK; `runtime/docker.py` converts it. |
 | `exceptions.py` | The exception hierarchy of the package. |
-| `macos_host.py` | Perl programs that stand in for `/proc` and `timeout` on a macOS session host. See [macOS hosts](#macos-hosts). |
+| `macos_host.py` | Perl programs that stand in for `/proc`, `timeout`, and `findmnt` on a macOS session host. See [macOS hosts](#macos-hosts). |
 | `manifest.py` | JSON manifest loading and `SyncMapping` path resolution. |
 | `private_directory.py` | Creates a private directory under a fixed `/tmp` root on the session host. Refuses a root that another user could control. Used for the session root and everything made in it. |
 | `session_root.py` | `SessionRoot`: the private root of a session, its record field, and the names of the subdirectories that each backend keeps in it. |
@@ -605,7 +607,7 @@ See [Command line](cli.md).
 | Path | Purpose |
 |---|---|
 | `workflows/linux.yml` | Locked lint, format, type, and unit-test checks on Python 3.11 to 3.14, with a coverage minimum. Other jobs check the spelling and the workflows, test the lowest supported dependencies, and build and smoke-test the wheel. |
-| `workflows/macos.yml` | The unit tests on macOS with Python 3.11 and 3.14, and the integration tests that need neither Docker nor SSHFS. |
+| `workflows/macos.yml` | The unit tests on macOS with Python 3.11 and 3.14, and the integration tests that do not need Docker. |
 | `workflows/integration.yml` | All integration tests, with SSH and SSHFS, on a hosted runner. |
 | `workflows/security.yml` | CodeQL, and dependency review of pull requests. Both run only while the repository is public. |
 | `workflows/release.yml` | PyPI publication, based on OIDC. It runs the linux and macos workflows first. |
