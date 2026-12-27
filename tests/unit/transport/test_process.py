@@ -5,6 +5,7 @@ import asyncio
 import contextlib
 import os
 import pty
+import shlex
 import shutil
 import signal
 import subprocess
@@ -237,8 +238,32 @@ async def test_cancelled_start_kills_group(tmp_path: Path, turns: int) -> None:
     assert not pid_file.exists() or not pid_file.read_text() or _exited(pid_file)
 
 
-@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash to turn echo off")
-@pytest.mark.parametrize("command", ["exec bash -c 'read -s -p ready: x'", "exec bash --norc -i"])
+_ECHO_OFF = """
+import signal, sys, termios, time
+before, without = termios.tcgetattr(0), termios.tcgetattr(0)
+without[3] &= ~termios.ECHO
+def restore(*_):
+    termios.tcsetattr(0, termios.TCSANOW, before)
+    sys.exit()
+signal.signal(signal.SIGHUP, restore)
+termios.tcsetattr(0, termios.TCSANOW, without)
+time.sleep(60)
+"""
+
+_needs_bash = pytest.mark.skipif(
+    shutil.which("bash") is None or sys.platform == "darwin",
+    reason="needs a bash that restores the terminal on SIGHUP, unlike version 3.2 of macOS",
+)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        pytest.param(shlex.join(["exec", sys.executable, "-c", _ECHO_OFF]), id="python"),
+        pytest.param("exec bash -c 'read -s -p ready: x'", marks=_needs_bash, id="read"),
+        pytest.param("exec bash --norc -i", marks=_needs_bash, id="interactive"),
+    ],
+)
 def test_cancelled_child_restores_terminal(command: str) -> None:
     """It would leave the terminal of its caller without echo if it were killed at once."""
     script = f"""

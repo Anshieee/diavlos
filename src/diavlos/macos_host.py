@@ -46,10 +46,11 @@ sub processes {
 and state."""
 
 _TIMEOUT = r"""
-my $seconds = shift; my $pid = fork; defined $pid or exit 125;
+use Time::HiRes;
+my $seconds = shift; setpgrp; my $pid = fork; defined $pid or exit 125;
 if (!$pid) { exec { $ARGV[0] } @ARGV; exit 127 }
-$SIG{ALRM} = sub { kill "TERM", $pid; waitpid($pid, 0); exit 124 };
-alarm($seconds); waitpid($pid, 0); exit($? & 127 ? 128 + ($? & 127) : $? >> 8);
+$SIG{ALRM} = sub { $SIG{TERM} = "IGNORE"; kill "TERM", -$$; waitpid($pid, 0); exit 124 };
+Time::HiRes::alarm($seconds); waitpid($pid, 0); exit($? & 127 ? 128 + ($? & 127) : $? >> 8);
 """
 
 _RECORD = r"""
@@ -137,8 +138,9 @@ def _perl(program: str, *arguments: str) -> str:
 def timeout_fallback(executable: str) -> str:
     """Render shell that defines `timeout` on a host without it, as macOS is.
 
-    Put it before the first use in the same shell. The function exits as GNU `timeout` does: 124
-    if the time ran out, and otherwise as the command.
+    Put it before the first use in the same shell. As GNU `timeout` does, the function runs the
+    command in a process group of its own and ends that group if the time runs out. It then exits
+    with 124, and otherwise as the command.
 
     Args:
         executable: The configured program. A path of the user's own gets no replacement.

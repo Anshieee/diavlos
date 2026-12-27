@@ -24,7 +24,9 @@ needs_perl = pytest.mark.skipif(
 @pytest.mark.parametrize(
     ("command", "status"),
     [
-        ("timeout 1 sleep 5", 124),
+        ("timeout 0.2 sleep 5", 124),
+        # A process that the command started must not hold the output open.
+        ("timeout 0.2 sh -c 'sleep 5; :'", 124),
         ("timeout 5 sh -c 'exit 3'", 3),
         ("timeout 5 sh -c 'kill -KILL $$'", 128 + 9),
         ("timeout 5 no-such-program", 127),
@@ -39,7 +41,7 @@ def test_timeout_fallback(tmp_path: Path, shell: str, command: str, status: int)
         check=False,
         capture_output=True,
         env={"PATH": str(tmp_path)},
-        timeout=10,
+        timeout=4,
     )
 
     assert done.returncode == status

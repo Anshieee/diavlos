@@ -12,9 +12,10 @@ from diavlos.transport.process import _kill_session, _session_members
 SETSID = (
     "setsid"
     if shutil.which("setsid")
-    else "perl -MPOSIX -e 'POSIX::setsid() or fork && exit, POSIX::setsid(); exec @ARGV' --"
+    else "perl -MPOSIX -e 'POSIX::setsid() == $$ or fork && exit, POSIX::setsid(); exec @ARGV' --"
 )
-"""Shell words that run a command in a POSIX session of its own. macOS has no `setsid`."""
+"""Shell words that run a command in a POSIX session of its own. macOS has no `setsid`, and there
+the function of Perl returns a true value also if it fails, as for the leader of a group."""
 
 OWN_GROUP = "timeout 60" if shutil.which("timeout") else "perl -e 'setpgrp; exec @ARGV' --"
 """Shell words that run a command in a process group of its own. macOS has no `timeout`."""

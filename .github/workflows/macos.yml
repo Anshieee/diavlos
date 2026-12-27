@@ -88,23 +88,3 @@ jobs:
           uv run pytest --run-integration -m "integration and not docker and not sshfs" -rs | tee "$RUNNER_TEMP/tests.log"
           # A test skips itself when something it needs is missing, and here nothing may be.
           ! grep '^SKIPPED' "$RUNNER_TEMP/tests.log"
-
-  probe-setsid:
-    runs-on: macos-latest
-    timeout-minutes: 10
-    steps:
-      - run: |
-          brew install tmux
-          time python3 -c 'import socket; print(socket.getfqdn("127.0.0.1"))'
-          cat > "$RUNNER_TEMP/p.sh" <<'EOF'
-          look() { echo "== $1"; ps -axo pid,ppid,pgid,tty,stat,command | grep '[s]leep 9007'; for p in $(pgrep -f '[s]leep 9007'); do /usr/bin/perl -e 'print "sid of $ARGV[0]: ", syscall(310, $ARGV[0]+0), "\n"' $p; done; }
-          dscl . -read ~ UserShell; echo "SHELL=$SHELL"
-          for delay in 0 2; do
-            tmux new-session -d -s p; sleep 2; tmux list-panes -t p -F '#{pane_pid} #{pane_current_command}'
-            tmux send-keys -t p "perl -MPOSIX -e 'POSIX::setsid() or fork && exit, POSIX::setsid(); exec @ARGV' -- sleep 9007 >/dev/null 2>&1 &" Enter
-            until pgrep -f '[s]leep 9007' >/dev/null; do sleep 0.05; done
-            look "started, delay $delay"; sleep $delay; look "before kill"; tmux capture-pane -p -t p | grep .
-            tmux kill-session -t p; look "just after kill"; sleep 1; look "1 s after kill"; pkill -f '[s]leep 9007'; sleep 1
-          done
-          EOF
-          bash "$RUNNER_TEMP/p.sh"
