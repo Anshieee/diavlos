@@ -14,6 +14,11 @@ from diavlos.registry.resources import ResourceState, require_fields
 DEFAULT_TARGET_HOST = "127.0.0.1"
 """Address a forward reaches its port at unless the caller names another."""
 
+DOCKER_HOST_NAME = "host.docker.internal"
+"""Name by which a container on a Mac, which runs in a virtual machine, reaches the Mac's loopback.
+
+A tunnel for it listens on that loopback."""
+
 _HOST = re.compile(r"(?!-)[^\s/\[\]\x00-\x1f\x7f-\x9f]+")
 
 
@@ -403,7 +408,7 @@ class ResolvedReverseForward:
     A session on the local machine reaches the caller's ports already, so it owns no tunnel,
     its `control_path` is empty, and it reaches the port at the spec's own address. A
     session on a remote host owns one SSH master per reverse forward, named by that path,
-    which opens `remote_host:remote_port` on the session's host.
+    which opens `listen_host:remote_port` on the session's host.
 
     Attributes:
         spec: The specification that the caller asked for.
@@ -411,8 +416,8 @@ class ResolvedReverseForward:
             session's host has chosen one.
         control_path: The control socket of the SSH master carrying it, empty when none.
         state: How far acquisition of the reverse forward got.
-        remote_host: The address the session reaches the caller's port at, which the tunnel listens
-            on.
+        remote_host: The address the session reaches the caller's port at. The tunnel listens on it,
+            unless it is `DOCKER_HOST_NAME`.
     """
 
     spec: ReverseForwardSpec
@@ -433,8 +438,17 @@ class ResolvedReverseForward:
         _validate_host("remote_host", self.remote_host)
         if self.tunnelled:
             # Only a tunnel listens; a local session's address is the caller's own.
-            validate_listen_address(self.remote_host)
+            validate_listen_address(self.listen_host)
         object.__setattr__(self, "state", ResourceState(self.state))
+
+    @property
+    def listen_host(self) -> str:
+        """The address the tunnel listens on, on the session's host.
+
+        Returns:
+            The loopback address for `DOCKER_HOST_NAME`, and otherwise `remote_host`.
+        """
+        return DEFAULT_TARGET_HOST if self.remote_host == DOCKER_HOST_NAME else self.remote_host
 
     @property
     def local_port(self) -> int:

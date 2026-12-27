@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The commands for a macOS host. The tests of the sessions and jobs run them on macOS."""
 
-import os
 import shlex
 import shutil
 import signal
@@ -87,7 +86,7 @@ def test_configured_timeout_has_no_fallback() -> None:
     "command",
     [
         macos_host.record_process_command("$$"),
-        macos_host.match_process_command("$$", "0"),
+        macos_host.match_process_command("$"),
         macos_host.process_table_command("2", "2"),
         macos_host.seen_now_command(),
         macos_host.still_running_command("boot", 1, "2"),
@@ -132,26 +131,32 @@ needs_macos = pytest.mark.skipif(sys.platform != "darwin", reason="needs macOS")
 
 
 @needs_macos
-def test_job_id_of_another_user() -> None:
-    """The recorded process has ended, which must not look like a failure to identify it."""
-    done = subprocess.run(
-        ["sh", "-c", macos_host.match_process_command("1", str(os.getuid()))],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+def test_job_of_another_user() -> None:
+    """A root shell in the session can start one, and it must not look ended."""
+    lines = {
+        subprocess.run(
+            ["sh", "-c", macos_host.match_process_command("1")],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        for _ in range(2)
+    }
 
-    _boot, _, stat = done.stdout.partition(" ")
-    fields = stat.rpartition(")")[2].split()
-    assert fields == ["S", *["0"] * 19]
+    (line,) = lines
+    fields = line.rpartition(")")[2].split()
+    assert int(fields[19]) > 0
 
 
 @needs_macos
-def test_job_of_another_user() -> None:
-    """A root shell in the session can start one, and it must not look ended."""
-    done = subprocess.run(["sh", "-c", macos_host.match_process_command("1", "0")], check=False)
+def test_start_of_another_user_is_unreadable() -> None:
+    program = macos_host._PROCESSES + "print defined start(1) ? 'read' : 'unread', defined born(1);"
 
-    assert done.returncode == 1
+    done = subprocess.run(
+        ["sh", "-c", macos_host._perl(program)], check=True, capture_output=True, text=True
+    )
+
+    assert done.stdout == "unread1"
 
 
 @needs_macos

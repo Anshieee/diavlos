@@ -106,6 +106,13 @@ def probe_gateway_ports(host: str, gateway: str, capability: str) -> None:
         pytest.skip(f"{capability} unavailable: sshd lacks `GatewayPorts clientspecified`")
 
 
+def on_macos(host: str) -> bool:
+    """Return whether a host runs macOS, where containers run in a virtual machine."""
+    command = ["ssh", "-o", "BatchMode=yes", host, "uname -s"]
+    done = subprocess.run(command, capture_output=True, text=True, check=False, timeout=10)
+    return done.stdout.strip() == "Darwin"
+
+
 def close_master(control_path: str, host: str) -> None:
     """Stop a tunnel's SSH master behind the session's back."""
     subprocess.run(

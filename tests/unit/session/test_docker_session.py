@@ -1345,6 +1345,7 @@ async def test_add_forwards(
     session.docker_client.containers.get.return_value = MagicMock(
         attrs={"NetworkSettings": {"Networks": {"default": {"IPAddress": "172.17.0.2"}}}}
     )
+    session.transport.run.return_value = ""  # not a Mac without a route to the container
 
     added = await session.add_forwards([ForwardSpec(remote_port=80, local_port=9001)])
 
@@ -1762,7 +1763,7 @@ async def test_staging_failure_log(caplog: pytest.LogCaptureFixture) -> None:
             lambda client: DockerRuntime.probe(client, "c"), SessionSetupError, id="probe"
         ),
         pytest.param(
-            lambda client: ContainerNetwork(client, "c", None).retarget(),
+            lambda client: ContainerNetwork(client, "c", None, MagicMock()).retarget(),
             ForwardSetupError,
             id="retarget",
         ),

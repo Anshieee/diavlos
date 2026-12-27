@@ -50,7 +50,7 @@ if [ -f "$job_dir/pid" ]; then
   { read -r job_stat; read -r job_boot; } <"$job_dir/pid"
   job_pid=${job_stat%% *}
   set -- ${job_stat##*) }
-  job_group=$3 job_session=$4 job_user=$5 job_start=${20}
+  job_group=$3 job_session=$4 job_start=${20}
   now_boot= now_stat=
   if """
     + HAS_PROC
@@ -59,7 +59,7 @@ if [ -f "$job_dir/pid" ]; then
     { read -r now_stat <"/proc/$job_pid/stat"; } 2>/dev/null
   elif [ -n "$job_pid" ]; then
     now_stat=$("""
-    + match_process_command('"$job_pid"', '"$job_user"')
+    + match_process_command('"$job_pid"')
     + r""") || exit 1
     now_boot=${now_stat%% *} now_stat=${now_stat#* }
   fi
@@ -80,8 +80,7 @@ members, the host gives its ID to no new process.
 
 A process is the recorded one only if it started at the same time after the same boot, because a
 host reuses process IDs. The fields of `/proc/<pid>/stat` are counted after the last `)`, since
-the program name before it can hold spaces. `macos_host` prints the same fields, with
-the user in `job_user`.
+the program name before it can hold spaces. `macos_host` prints the same fields.
 """
 
 

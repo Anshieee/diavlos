@@ -592,7 +592,7 @@ class DockerSession(Session):
     @property
     def _network(self) -> ContainerNetwork:
         """The network of this session's container."""
-        return ContainerNetwork(self.docker_client, self.container_id, self.host)
+        return ContainerNetwork(self.docker_client, self.container_id, self.host, self.transport)
 
     @property
     def _late_mounts(self) -> LateMountRoot:

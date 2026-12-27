@@ -326,7 +326,7 @@ class DockerRuntime(Runtime):
     @property
     def _network(self) -> ContainerNetwork:
         """The network of the container, once it has started."""
-        return ContainerNetwork(self.client, self.container_id, self.host)
+        return ContainerNetwork(self.client, self.container_id, self.host, self.transport)
 
     def activation_data(self) -> dict[str, Any]:
         """Return the container ID learned while starting the container.

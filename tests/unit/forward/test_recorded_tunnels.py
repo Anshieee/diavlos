@@ -329,4 +329,4 @@ async def test_unusable_gateway_is_setup_error() -> None:
     client.containers.get.return_value = MagicMock(attrs=attrs)
 
     with pytest.raises(ForwardSetupError, match="remote_host"):
-        await ContainerNetwork(client, "c", "user@host").gateway()
+        await ContainerNetwork(client, "c", "user@host", MagicMock()).gateway()

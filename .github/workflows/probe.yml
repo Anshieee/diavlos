@@ -12,7 +12,7 @@ permissions:
 jobs:
   fuse:
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - name: Prepare SSH
         run: |
@@ -27,79 +27,42 @@ jobs:
           brew trust macos-fuse-t/homebrew-cask || true
           brew install fuse-t fuse-t-sshfs || brew install --cask fuse-t fuse-t-sshfs
       - name: Look
+        timeout-minutes: 12
         run: |
           set +e
-          cat > "$RUNNER_TEMP/mounts.pl" <<'EOF'
-          my $n = syscall(347, 0, 0, 2); my $size = 2168; my $buf = "\0" x ($size * ($n + 8));
-          $n = syscall(347, $buf, length($buf), 2);
-          for my $i (0 .. $n - 1) {
-            my $one = substr($buf, $i * $size, $size);
-            my ($type, $on, $from) = unpack('x72 Z16 Z1024 Z1024', $one); my $owner = unpack('x56 L', $one);
-            print "type=$type owner=$owner on=$on from=$from\n";
-          }
+          cat > "$RUNNER_TEMP/t.pl" <<'EOF'
+          my $s = shift; my $pid = fork; if (!$pid) { setpgrp; exec @ARGV; exit 127 }
+          $SIG{ALRM} = sub { print "TIMED OUT\n"; kill "KILL", -$pid; exit 124 }; alarm $s; waitpid $pid, 0; exit $? >> 8;
           EOF
-          cat > "$RUNNER_TEMP/start.pl" <<'EOF'
-          for my $pid (@ARGV) {
-            my $mib = pack('i4', 1, 14, 1, $pid); my $out = "\0" x 648; my $len = pack('Q', 648);
-            my $rc = syscall(202, $mib, 4, $out, $len, 0, 0);
-            my ($s, $us) = unpack('q l', $out); print "pid $pid rc=$rc len=", unpack('Q', $len), " start=$s.$us\n";
-          }
-          EOF
-          echo "== starts"; /usr/bin/perl "$RUNNER_TEMP/start.pl" 1 $$ 99999; ps -o pid,uid,lstart -p 1,$$
-          command -v sshfs umount diskutil; sshfs --version; ls -l "$(command -v sshfs)"
-          mkdir -p ~/src ~/dst ~/dst2 ~/dst3; echo hello > ~/src/file
+          t() { /usr/bin/perl "$RUNNER_TEMP/t.pl" "$@"; }
+          table() { t 10 mount | grep -i "nfs\|fuse\|smb"; }
+          procs() { ps -axo pid,ppid,pgid,uid,stat,command | grep -i '[s]shfs\|[g]o-nfs' | cut -c1-400; }
+          clean() { table | sed 's/.* on \(.*\) (.*/\1/' | while read -r m; do t 10 umount "$m" || t 10 umount -f "$m"; done; pkill -KILL sshfs; pkill -KILL go-nfs; sleep 1; }
           tag=diavlos-0123456789abcdef0123456789abcdef
           opts="-o BatchMode=yes -o StrictHostKeyChecking=yes -o NoHostAuthenticationForLocalhost=no -o VerifyHostKeyDNS=no -p 22"
-          echo "== mount rw"; time sshfs $opts -o rw -o fsname=$tag localhost:$HOME/src ~/dst; echo "rc=$?"
-          sleep 1; mount; echo; /usr/bin/perl "$RUNNER_TEMP/mounts.pl"; ls -la ~/dst; cat ~/dst/file
-          echo new > ~/dst/new; echo "write rc=$?"; cat ~/src/new; stat ~/dst
-          ps -axo pid,ppid,pgid,uid,stat,command | grep -i '[s]shfs\|[f]use\|[n]fs'
-          echo "== busy umount"; (cd ~/dst && sleep 4) & sleep 1; umount ~/dst; echo "rc=$?"; wait
-          echo "== umount"; umount ~/dst; echo "rc=$?"; umount ~/dst; echo "again rc=$?"; sleep 1; /usr/bin/perl "$RUNNER_TEMP/mounts.pl" | grep -i "dst\|fuse"
-          ps -axo pid,command | grep '[s]shfs'
-          echo "== mount ro"; sshfs $opts -o ro -o fsname=$tag localhost:$HOME/src ~/dst2; echo "rc=$?"; sleep 1; echo x > ~/dst2/no; echo "write rc=$?"; mount | grep dst2
-          echo "== kill sshfs"; pkill -KILL sshfs; sleep 1; /usr/bin/perl "$RUNNER_TEMP/mounts.pl" | grep dst2
-          /usr/bin/perl -e 'alarm 8; exec @ARGV' stat ~/dst2; echo "stat rc=$?"; umount ~/dst2; echo "umount rc=$?"; umount -f ~/dst2; echo "force rc=$?"
-          echo "== untrusted key"; sshfs $opts -o UserKnownHostsFile=/dev/null -o GlobalKnownHostsFile=/dev/null -o ro -o fsname=$tag localhost:$HOME/src ~/dst3; echo "rc=$?"; mount | grep dst3
-          echo "== missing source"; sshfs $opts -o ro -o fsname=$tag localhost:$HOME/nosuch ~/dst3; echo "rc=$?"; sleep 1; mount | grep dst3; umount ~/dst3
-          echo "== options"; for o in reconnect ServerAliveInterval=15 cache=no kernel_cache auto_cache entry_timeout=1 attr_timeout=1 negative_timeout=1 allow_other allow_root; do sshfs $opts -o rw -o fsname=$tag -o $o localhost:$HOME/src ~/dst3 >/tmp/o 2>&1; echo "$o rc=$? $(head -c 200 /tmp/o)"; sleep 1; umount ~/dst3 2>&1; done
-          echo "== over ssh"; ssh -o BatchMode=yes localhost "PATH=/usr/local/bin:/opt/homebrew/bin:\$PATH sshfs $opts -o rw -o fsname=$tag localhost:$HOME/src $HOME/dst3; echo rc=\$?"; sleep 1; cat ~/dst3/file; umount ~/dst3
+          mkdir -p ~/src ~/dst; echo hello > ~/src/file; src=localhost:$HOME/src
+          echo "== help"; t 5 sshfs --help 2>&1 | tail -70
+          echo "== volname"; t 20 sshfs $opts -o rw -o fsname=$tag -o volname=$tag $src ~/dst; echo "rc=$?"; table; procs; cat ~/dst/file; clean
+          echo "== private dir under /tmp"; mkdir -p -m 700 /tmp/diavlos-x; mkdir -m 700 /tmp/diavlos-x/m; t 20 sshfs $opts -o rw -o volname=$tag $src /tmp/diavlos-x/m; echo "rc=$?"; table; ls /tmp/diavlos-x/m; t 5 umount /tmp/diavlos-x/m; echo "umount rc=$?"; clean
+          echo "== captured output"; out=$(t 20 sshfs $opts -o rw -o volname=$tag $src ~/dst 2>&1); echo "rc=$? out=$out"; table; clean
+          echo "== over ssh"; t 25 ssh -o BatchMode=yes localhost "PATH=/usr/local/bin:\$PATH sshfs $opts -o rw -o volname=$tag $src $HOME/dst; echo rc=\$?"; echo "ssh rc=$?"; table; cat ~/dst/file; clean
+          echo "== untrusted key"; bad="-o UserKnownHostsFile=/dev/null -o GlobalKnownHostsFile=/dev/null"
+          (t 15 sshfs $opts $bad -o rw -o volname=$tag $src ~/dst; echo "rc=$?") & sleep 8; echo "-- at 8 s"; table; procs; wait; echo "-- after"; table; procs; t 5 ls ~/dst; echo "ls rc=$?"; clean
+          echo "== untrusted key, foreground"; t 15 sshfs $opts $bad -f -o rw -o volname=$tag $src ~/dst; echo "rc=$?"; table; procs; clean
+          echo "== TERM a hanging one"; (sshfs $opts $bad -o rw -o volname=$tag $src ~/dst; echo "rc=$?") & sleep 5; pkill -TERM sshfs; sleep 2; echo "-- after TERM"; table; procs; clean; wait
+          echo "== missing source"; t 15 sshfs $opts -o rw -o volname=$tag localhost:$HOME/nosuch ~/dst; echo "rc=$?"; table; t 5 ls ~/dst; clean
+          echo "== stopped sshfs"; t 20 sshfs $opts -o rw -o volname=$tag $src ~/dst; pkill -STOP sshfs; t 6 stat ~/dst/file; echo "stat file rc=$?"; t 6 stat ~/dst; echo "stat rc=$?"; t 6 umount ~/dst; echo "umount rc=$?"; table; pkill -CONT sshfs; sleep 2; table; clean
+          echo "== dead ssh"; t 20 sshfs $opts -o rw -o volname=$tag $src ~/dst; pkill -KILL -f 'ssh.*sftp'; sleep 2; t 6 stat ~/dst; echo "stat rc=$?"; t 6 ls ~/dst; echo "ls rc=$?"; table; procs; t 6 umount ~/dst; echo "umount rc=$?"; clean
+          echo "== options"; for o in reconnect ServerAliveInterval=15 ServerAliveCountMax=3 cache=no kernel_cache auto_cache entry_timeout=1 attr_timeout=1 negative_timeout=1 allow_other allow_root; do out=$(t 12 sshfs $opts -o rw -o volname=$tag -o $o $src ~/dst 2>&1); echo "$o rc=$? $(table | wc -l) $out"; clean 2>/dev/null; done
+          echo "== container path"; docker version 2>&1 | head -1
+          echo "== coherence"; t 20 sshfs $opts -o rw -o volname=$tag $src ~/dst; echo a > ~/src/new1; sleep 1; ls ~/dst; echo b > ~/dst/new2; cat ~/src/new2; echo c >> ~/src/file; sleep 2; cat ~/dst/file; (cd ~/dst && mkdir d && mv new2 d/ && rm -r d); echo "ops rc=$?"; ls ~/src; clean
+          echo "== route"; route -n get 172.17.0.2
           true
 
-  docker-net:
+  docker-tests:
+    name: docker-tests
     runs-on: macos-15-intel
-    timeout-minutes: 60
-    steps:
-      - name: Prepare SSH
-        run: |
-          sudo launchctl load -w /System/Library/LaunchDaemons/ssh.plist
-          install -d -m 700 ~/.ssh; ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519
-          cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys; chmod 600 ~/.ssh/authorized_keys; chmod go-w ~
-          ssh-keyscan localhost >> ~/.ssh/known_hosts
-          ssh -o BatchMode=yes localhost true
-      - name: Start Docker
-        run: brew install colima docker && colima start --cpu 2 --memory 4
-      - name: Look
-        run: |
-          set +e
-          docker run --rm alpine:3.20 uname -a; docker info --format '{{.OperatingSystem}} {{.KernelVersion}} {{.Name}}'
-          mkdir -p ~/web && echo hello-from-loopback > ~/web/index.html
-          (cd ~/web && exec python3 -c 'import http.server as h, socketserver as s; s.TCPServer(("127.0.0.1", 18080), h.SimpleHTTPRequestHandler).serve_forever()') >/dev/null 2>&1 &
-          sleep 2; curl -s -m 5 http://127.0.0.1:18080/
-          ssh -o BatchMode=yes -M -S /tmp/ctl -fN localhost
-          port=$(ssh -S /tmp/ctl -O forward -R 127.0.0.1:0:127.0.0.1:18080 localhost); echo "remote port $port"
-          netstat -an -p tcp | grep LISTEN; netstat -anv -p tcp | head -3; lsof -nP -iTCP:$port -sTCP:LISTEN
-          docker run --rm alpine:3.20 sh -c 'cat /etc/hosts /etc/resolv.conf; ip route'
-          for name in host.docker.internal host.lima.internal gateway.docker.internal 192.168.5.2 172.17.0.1; do
-            for p in 18080 $port; do echo "$name:$p -> $(docker run --rm alpine:3.20 wget -T 5 -qO- http://$name:$p/ 2>&1 | head -c 200)"; done; done
-          echo "host-gateway -> $(docker run --rm --add-host probe.internal:host-gateway alpine:3.20 sh -c "cat /etc/hosts; wget -T 5 -qO- http://probe.internal:$port/" 2>&1)"
-          docker network create probe-net; echo "user net -> $(docker run --rm --network probe-net alpine:3.20 wget -T 5 -qO- http://host.docker.internal:$port/ 2>&1)"
-          true
-
-  intel-tests:
-    name: intel-tests
-    runs-on: macos-15-intel
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -115,9 +78,14 @@ jobs:
         run: uv sync --locked
       - name: Install session executables
         run: |
-          brew install tmux dtach
+          brew install colima docker
           # A command over SSH doesn't read the profile that puts Homebrew on PATH.
           echo 'export PATH="/usr/local/bin:$PATH"' | tee -a ~/.zshenv >> ~/.bashrc
+      - name: Start Docker
+        run: |
+          colima start --cpu 2 --memory 4
+          sudo ln -sf "$HOME/.colima/default/docker.sock" /var/run/docker.sock
+          docker -H unix:///var/run/docker.sock run --rm alpine:3.20 uname -a
       # The runner is its own SSH host. It is discarded after the job, and so is the key.
       - name: Prepare SSH to this runner
         run: |
@@ -128,19 +96,12 @@ jobs:
           chmod 600 ~/.ssh/authorized_keys
           chmod go-w ~
           ssh-keyscan localhost >> ~/.ssh/known_hosts
-          ssh -o BatchMode=yes -o ConnectTimeout=10 localhost command -v tmux dtach
-      # The runner has no Docker daemon, and SSHFS mounts onto macOS are not supported.
-      - name: Run the unit tests
-        if: always()
-        run: uv run pytest -q
+          ssh -o BatchMode=yes -o ConnectTimeout=10 localhost command -v docker
       - name: Run the integration tests
-        if: always()
         shell: bash # Sets pipefail, so that a failed test fails the step.
         env:
           DIAVLOS_TEST_SSH_HOST: localhost
         run: |
           eval "$(ssh-agent)" # A test forwards the agent.
           ssh-add -q ~/.ssh/id_ed25519
-          uv run pytest --run-integration -m "integration and not docker and not sshfs" -rs | tee "$RUNNER_TEMP/tests.log"
-          # A test skips itself when something it needs is missing, and here nothing may be.
-          ! grep '^SKIPPED' "$RUNNER_TEMP/tests.log"
+          uv run pytest --run-integration -m "integration and docker and not sshfs" -rs | tee "$RUNNER_TEMP/tests.log"

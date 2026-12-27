@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for the network and late-mount rules a Docker runtime and session share."""
 
+import contextlib
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -13,6 +14,7 @@ from diavlos.exceptions import (
     MountConfigurationError,
 )
 from diavlos.forward import ResolvedForward, ResolvedReverseForward, ReverseForwardSpec
+from diavlos.runtime.docker import DockerRuntime
 from diavlos.runtime.docker_late_mounts import LateMountRoot
 from diavlos.runtime.docker_network import (
     ContainerNetwork,
@@ -21,6 +23,15 @@ from diavlos.runtime.docker_network import (
     require_removable_forward,
     require_reverse_forward_host,
 )
+from diavlos.transport import Transport
+
+NETSTAT = """\
+Active Internet connections (including servers)
+Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)
+tcp4       0      0  {address}.40621        *.*                    LISTEN
+tcp4       0      0  *.22                   *.*                    LISTEN
+tcp4       0      0  10.0.0.1.40621         10.0.0.2.80            ESTABLISHED
+"""
 
 ATTRS: dict[str, Any] = {
     "NetworkSettings": {
@@ -30,10 +41,12 @@ ATTRS: dict[str, Any] = {
 }
 
 
-def _network(host: str | None = "user@host") -> ContainerNetwork:
+def _network(host: str | None = "user@host", answer: str = "") -> ContainerNetwork:
     client = MagicMock()
     client.containers.get.return_value = MagicMock(attrs=ATTRS)
-    return ContainerNetwork(client, "c", host)
+    transport = MagicMock(spec=Transport)
+    transport.run.return_value = answer
+    return ContainerNetwork(client, "c", host, transport)
 
 
 def _forward(connect_host: str | None = None, *, tunnelled: bool = True) -> ResolvedForward:
@@ -54,10 +67,44 @@ async def test_late_forward() -> None:
     assert (await _network().connect_late([_forward()]))[0].target == ("172.17.0.2", 80)
 
 
+async def test_late_forward_without_route() -> None:
+    """The containers of a Mac run in a virtual machine, so the tunnel would get no answer."""
+    with pytest.raises(ForwardSetupError, match="no route"):
+        await _network(answer="yes\n").connect_late([_forward()])
+
+
 async def test_reverse_forward() -> None:
     forward = ResolvedReverseForward(ReverseForwardSpec(local_port=1883), 40621, "/run/c")
 
-    assert (await _network().connect_reverse([forward]))[0].remote_host == "172.17.0.1"
+    (connected,) = await _network().connect_reverse([forward])
+
+    assert (connected.remote_host, connected.listen_host) == ("172.17.0.1", "172.17.0.1")
+
+
+async def test_reverse_forward_on_macos() -> None:
+    """The gateway is in the virtual machine, where sshd can't listen."""
+    forward = ResolvedReverseForward(ReverseForwardSpec(local_port=1883), 40621, "/run/c")
+
+    (connected,) = await _network(answer="yes\n").connect_reverse([forward])
+
+    assert (connected.remote_host, connected.listen_host) == ("host.docker.internal", "127.0.0.1")
+    assert ResolvedReverseForward.from_dict(connected.to_dict()) == connected
+
+
+@pytest.mark.parametrize("address", ["127.0.0.1", "*"])
+async def test_listener_on_macos(address: str) -> None:
+    forward = ResolvedReverseForward(
+        ReverseForwardSpec(local_port=1883), 40621, "/run/c", remote_host="host.docker.internal"
+    )
+    transport = MagicMock(spec=Transport)
+    transport.run.return_value = NETSTAT.format(address=address)
+
+    with (
+        contextlib.nullcontext()
+        if address == "127.0.0.1"
+        else pytest.raises(ForwardSetupError, match=r"listens on \*, not only on 127\.0\.0\.1")
+    ):
+        await DockerRuntime.check_reverse_forward(transport, forward)
 
 
 async def test_retarget_inspects_once() -> None:

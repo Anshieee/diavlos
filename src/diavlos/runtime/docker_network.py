@@ -13,11 +13,13 @@ from diavlos.concurrency import call_in_thread
 from diavlos.exceptions import ForwardConfigurationError, ForwardSetupError, TransportError
 from diavlos.forward.models import (
     DEFAULT_TARGET_HOST,
+    DOCKER_HOST_NAME,
     ForwardSpec,
     ResolvedForward,
     ResolvedReverseForward,
     validate_listen_address,
 )
+from diavlos.macos_host import IS_MACOS
 from diavlos.transport import Transport
 
 from .docker_errors import daemon_errors
@@ -37,15 +39,20 @@ class ContainerNetwork:
     container runs reaches the container's own address, because a running container can't
     publish another port.
 
+    On a Mac, containers run in a virtual machine, so their addresses and gateways are not on the
+    Docker host. A container then reaches the loopback of the host by the name `DOCKER_HOST_NAME`.
+
     Attributes:
         client: The Docker SDK client.
         container_id: The container to inspect.
         host: The host string, such as `user@address`, or `None` for the local daemon.
+        transport: The transport reaching the Docker host.
     """
 
     client: docker.DockerClient
     container_id: str
     host: str | None
+    transport: Transport
 
     async def gateway(self) -> str:
         """Return the gateway address of the container's first network that has one.
@@ -100,14 +107,17 @@ class ContainerNetwork:
         Raises:
             ForwardConfigurationError: If a forward names a `target_host`.
             ForwardSetupError: If the container is local, since no tunnel runs to it, or it can't be
-                inspected or has no address on a network.
+                inspected, has no address on a network, or runs on a Mac that has no route to it.
         """
         validate_forward_targets([forward.spec for forward in forwards])
         if self.host is None:
             msg = "A local Docker session's forwards must be declared when it is created"
             raise ForwardSetupError(msg)
         attrs = await self._inspect()
-        return [_at_container_address(forward, attrs) for forward in forwards]
+        targets = [_at_container_address(forward, attrs) for forward in forwards]
+        if targets:
+            await self._require_route(str(targets[0].connect_host))
+        return targets
 
     async def connect_reverse(
         self, forwards: Sequence[ResolvedReverseForward]
@@ -144,14 +154,51 @@ class ContainerNetwork:
         """Inspect the container once and return how to point its reverse forwards at it now.
 
         Returns:
-            A function that makes a reverse forward listen on the container's gateway.
+            A function that makes a reverse forward listen where the container reaches its host.
 
         Raises:
             ForwardSetupError: If the container can't be inspected, or has no gateway that a reverse
                 forward can listen on.
         """
-        gateway = await self.gateway()
-        return lambda forward: replace(forward, remote_host=gateway)
+        on_macos = await self._ask_host(f"if {IS_MACOS}; then echo yes; fi")
+        host = DOCKER_HOST_NAME if on_macos else await self.gateway()
+        return lambda forward: replace(forward, remote_host=host)
+
+    async def _require_route(self, address: str) -> None:
+        """Reject a container address that a Mac would look for on the internet.
+
+        Some products, but not Docker Desktop, give the Mac a route to its containers.
+
+        Args:
+            address: The container's address.
+
+        Raises:
+            ForwardSetupError: If the Docker host is a Mac without a route to the address.
+        """
+        route = f"/sbin/route -n get {shlex.quote(address)} 2>/dev/null"
+        if await self._ask_host(
+            f"if {IS_MACOS} && {route} | grep 'destination: default'; then echo yes; fi"
+        ):
+            msg = (
+                "The Docker host is a Mac that has no route to its containers, so a forward can't "
+                "be added to a running one; declare it when the session is created"
+            )
+            raise ForwardSetupError(msg)
+
+    async def _ask_host(self, command: str) -> bool:
+        """Return whether a command on the Docker host prints anything.
+
+        Args:
+            command: The shell command.
+
+        Raises:
+            ForwardSetupError: If the command fails.
+        """
+        try:
+            return bool((await self.transport.run(command)).strip())
+        except TransportError as exc:
+            msg = "Could not inspect the network of the Docker host"
+            raise ForwardSetupError(msg) from exc
 
     async def _inspect(self) -> dict[str, Any]:
         """Inspect the container, whose published ports and addresses change on restart.
@@ -316,13 +363,13 @@ def published_ports(
 async def require_gateway_listener(
     transport: Transport, forward: ResolvedReverseForward, *, ss_executable: str
 ) -> None:
-    """Confirm a reverse forward listens on the container's gateway, and only there.
+    """Confirm a reverse forward listens where the container reaches its host, and only there.
 
     sshd can ignore the requested address and still report success. Under
     `GatewayPorts no`, it binds a remote forward to loopback, which the container can't
     reach. Under `GatewayPorts yes`, it binds the forward to every interface, which exposes
     a port of the caller's machine to the Docker host's whole network. This function
-    therefore checks the Docker host's listeners.
+    therefore checks the Docker host's listeners. A Mac has no `ss`, so `netstat` lists them there.
 
     Args:
         transport: The transport reaching the Docker host.
@@ -334,28 +381,55 @@ async def require_gateway_listener(
             gateway alone.
     """
     port = forward.remote_port
-    command = shlex.join([ss_executable, "-ltnH", f"sport = :{port}"])
+    on_macos = forward.remote_host == DOCKER_HOST_NAME
+    command = (
+        "/usr/sbin/netstat -an -p tcp"
+        if on_macos
+        else shlex.join([ss_executable, "-ltnH", f"sport = :{port}"])
+    )
     try:
         output = await transport.run(command)
     except TransportError as exc:
         msg = f"Could not list the Docker host's listeners on port {port}"
         raise ForwardSetupError(msg) from exc
-    local_address = 3  # column after the state and the two queue lengths
-    # ss brackets an IPv6 address, as in `[fd00::1]:40621`.
-    addresses = {
-        fields[local_address].rsplit(":", 1)[0].removeprefix("[").removesuffix("]")
-        for fields in (line.split() for line in output.splitlines())
-        if len(fields) > local_address
-    }
-    if addresses == {forward.remote_host}:
+    addresses = _netstat_listeners(output, port) if on_macos else _ss_listeners(output)
+    if addresses == {forward.listen_host}:
         return
     listening = ", ".join(sorted(addresses)) or "no address"
     msg = (
-        f"Remote port {port} listens on {listening}, not only on {forward.remote_host} where "
+        f"Remote port {port} listens on {listening}, not only on {forward.listen_host} where "
         "the container reaches its host; set `GatewayPorts clientspecified` in the Docker "
         "host's sshd_config"
     )
     raise ForwardSetupError(msg)
+
+
+def _ss_listeners(output: str) -> set[str]:
+    """Return the addresses in the output of `ss` for one port.
+
+    Args:
+        output: The output, without a header.
+    """
+    local_address = 3  # column after the state and the two queue lengths
+    # ss brackets an IPv6 address, as in `[fd00::1]:40621`.
+    return {
+        fields[local_address].rsplit(":", 1)[0].removeprefix("[").removesuffix("]")
+        for fields in (line.split() for line in output.splitlines())
+        if len(fields) > local_address
+    }
+
+
+def _netstat_listeners(output: str, port: int | None) -> set[str]:
+    """Return the addresses that listen on a port, from the output of `netstat` on macOS.
+
+    Args:
+        output: The output for all TCP sockets, with lines such as
+            `tcp4  0  0  127.0.0.1.40621  *.*  LISTEN`.
+        port: The port.
+    """
+    sockets = (line.split() for line in output.splitlines() if line.startswith("tcp"))
+    listeners = (fields[3].rpartition(".") for fields in sockets if "LISTEN" in fields[5:])
+    return {address for address, _, number in listeners if number == str(port)}
 
 
 def _at_published_port(forward: ResolvedForward, attrs: dict[str, Any]) -> ResolvedForward:

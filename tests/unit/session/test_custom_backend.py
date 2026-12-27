@@ -25,8 +25,8 @@ from examples.custom_backend import SESSION_TYPE, FifoShellRuntime, FifoShellSes
 from tests.processes import linux_commands
 
 pytestmark = pytest.mark.skipif(
-    any(shutil.which(tool) is None for tool in ("sh", "tail", "mkfifo", "pgrep", "timeout")),
-    reason="the FIFO shell backend needs sh, tail, mkfifo, pgrep, and timeout",
+    any(shutil.which(tool) is None for tool in ("sh", "tail", "mkfifo", "pgrep")),
+    reason="the FIFO shell backend needs sh, tail, mkfifo, and pgrep",
 )
 
 

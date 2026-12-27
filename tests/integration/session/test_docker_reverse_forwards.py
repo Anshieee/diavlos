@@ -60,6 +60,10 @@ async def _read_from_container(session: DockerSession, forward: ResolvedReverseF
 
 async def _listeners(transport: SSHTransport, port: int | None) -> set[str]:
     """Return the addresses the Docker host listens on at a port."""
+    if support.on_macos(transport.host):
+        output = await transport.run("netstat -an -p tcp | grep LISTEN")
+        found = (line.split()[3].rpartition(".") for line in output.splitlines())
+        return {f"{address}:{number}" for address, _, number in found if number == str(port)}
     output = await transport.run(f"ss -ltnH 'sport = :{port}'")
     return {line.split()[3] for line in output.splitlines()}
 
@@ -78,7 +82,7 @@ async def test_container_reaches_caller(
 
     assert forward.remote_host == docker_gateway
     assert await _listeners(ssh_transport, forward.remote_port) == {
-        f"{docker_gateway}:{forward.remote_port}"
+        f"{forward.listen_host}:{forward.remote_port}"
     }
     assert token in await _read_from_container(session, forward)
 
@@ -128,6 +132,8 @@ async def test_follows_network_change(
     caller_service: tuple[int, str],
 ) -> None:
     """The old tunnel still looks healthy after the move, but the container has a new gateway."""
+    if support.on_macos(ssh_transport.host):
+        pytest.skip("a container on macOS reaches its host by the same name on every network")
     local_port, token = caller_service
     session = await create_session([ReverseForwardSpec(local_port=local_port)])
     before = session.reverse_forwards[0]
