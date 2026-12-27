@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The commands for a macOS host. The tests of the sessions and jobs run them on macOS."""
 
-import contextlib
 import os
 import shlex
 import shutil
@@ -132,24 +131,11 @@ def test_lookup_finds_its_own_ancestors() -> None:
 needs_macos = pytest.mark.skipif(sys.platform != "darwin", reason="needs macOS")
 
 
-@pytest.fixture
-def other_session() -> int:
-    """A POSIX session that a process of another user leads."""
-    listed = subprocess.run(
-        ["ps", "-axo", "pid=,uid="], check=True, capture_output=True, text=True
-    ).stdout
-    for pid, uid in (map(int, line.split()) for line in listed.splitlines()):
-        with contextlib.suppress(OSError):
-            if uid != os.getuid() and pid > 0 and os.getsid(pid) == pid:
-                return pid
-    pytest.skip("no process of another user leads a session")
-
-
 @needs_macos
-def test_job_id_of_another_user(other_session: int) -> None:
+def test_job_id_of_another_user() -> None:
     """The recorded process has ended, which must not look like a failure to identify it."""
     done = subprocess.run(
-        ["sh", "-c", macos_host.match_process_command(str(other_session), str(os.getuid()))],
+        ["sh", "-c", macos_host.match_process_command("1", str(os.getuid()))],
         check=True,
         capture_output=True,
         text=True,
@@ -161,23 +147,20 @@ def test_job_id_of_another_user(other_session: int) -> None:
 
 
 @needs_macos
-def test_job_of_another_user(other_session: int) -> None:
+def test_job_of_another_user() -> None:
     """A root shell in the session can start one, and it must not look ended."""
-    uid = subprocess.run(
-        ["ps", "-o", "uid=", "-p", str(other_session)], check=True, capture_output=True, text=True
-    ).stdout.strip()
-
-    done = subprocess.run(
-        ["sh", "-c", macos_host.match_process_command(str(other_session), uid)], check=False
-    )
+    done = subprocess.run(["sh", "-c", macos_host.match_process_command("1", "0")], check=False)
 
     assert done.returncode == 1
 
 
 @needs_macos
-async def test_unreadable_start_is_not_another_session(other_session: int) -> None:
+async def test_unreadable_start_is_not_another_session() -> None:
     """A retry must not forget a recorded process that only root can look at."""
-    recorded = await ProcessSessions.seen_now(LocalTransport(), [other_session])
+    if subprocess.run(["sudo", "-n", "true"], check=False, capture_output=True).returncode != 0:
+        pytest.skip("needs sudo without a password")
+    with subprocess.Popen(["sudo", "-n", "sleep", "5"], start_new_session=True) as root:
+        recorded = await ProcessSessions.seen_now(LocalTransport(), [root.pid])
 
-    with pytest.raises(TransportError, match="recorded one"):
-        await recorded.still_running(LocalTransport(), "pgrep")
+        with pytest.raises(TransportError, match="recorded one"):
+            await recorded.still_running(LocalTransport(), "pgrep")
