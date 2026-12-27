@@ -23,7 +23,7 @@ from diavlos import (
 from diavlos.exceptions import SessionExecutionError
 from diavlos.session.job_files import write_job_command
 from diavlos.transport import SSHTransport, Transport
-from tests import waiting
+from tests import processes, waiting
 
 from .. import support
 
@@ -178,7 +178,7 @@ async def test_cancel_ends_what_timeout_runs(
     _, session = await _create(request, backend, transport_fixture, tmp_path)
     beat = "/tmp/beat" if backend == "docker" else str(tmp_path / "beat")
     job = await session.start_job(
-        f"timeout 60 sh -c 'while :; do echo x >>{beat}; sleep 0.1; done'"
+        f"{processes.OWN_GROUP} sh -c 'while :; do echo x >>{beat}; sleep 0.1; done'"
     )
 
     async def beats() -> int:
@@ -242,7 +242,7 @@ async def test_terminate_kills_the_job(
 
     await session.terminate()
 
-    assert not Path(f"/proc/{child.read_text().strip()}").exists()
+    assert not processes.is_running(int(child.read_text()))
     assert not Path(f"/tmp/diavlos-session-{session.handle_id}").exists()
 
 

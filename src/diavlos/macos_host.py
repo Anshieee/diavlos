@@ -1,0 +1,232 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Commands for a macOS session host, which has no `/proc`, no `timeout`, and no `pgrep -s`.
+
+`ps` on macOS doesn't report the session of a process, and reports its start only by a clock that
+can be changed. The programs here therefore ask the kernel, through the Perl that macOS includes.
+They fail if the kernel doesn't answer, so that a process is never taken for another one or for
+one that has ended.
+
+Every command is rendered without knowing the host, so the shell chooses on the host: a host with a
+readable `/proc` never runs these programs.
+"""
+
+import shlex
+
+PERL = "/usr/bin/perl"
+"""The Perl of macOS. Another one on `PATH` could lack a module or the `syscall` function."""
+
+HAS_PROC = "[ -r /proc/self/stat ]"
+"""Shell test for a host whose processes are read from `/proc`."""
+
+# 310 is getsid. 336 is proc_info, where call 9 is proc_pid_rusage: its version 0 result holds the
+# start of the process at byte 80, in units of a clock that starts at boot and is never set.
+_PROCESSES = r"""
+use strict; use warnings;
+$^O eq "darwin" or die "diavlos: this host has no readable /proc and is not macOS\n";
+sub sid { return syscall(310, $_[0] + 0) }
+sub start {
+  my $usage = "\0" x 256;
+  return syscall(336, 9, $_[0] + 0, 0, 0, $usage, 0) == 0 ? unpack("x80 Q", $usage) : undef;
+}
+sub boot {
+  my $boot = qx(/usr/sbin/sysctl -n kern.bootsessionuuid);
+  $boot =~ /^(\S+)$/ or die "diavlos: macOS did not report its boot\n";
+  return $1;
+}
+sub processes {
+  open(my $ps, "-|", "/bin/ps", @_, "-o", "pid=,ppid=,pgid=,stat=") or die "diavlos: ps: $!\n";
+  my @found = map { [split] } <$ps>;
+  close($ps) or $! == 0 or die "diavlos: ps: $!\n";
+  # A list of all processes has this one, so an empty list is a failure.
+  @found || $_[0] eq "-p" or die "diavlos: ps listed no process\n";
+  return @found;
+}
+"""
+"""Perl functions that read the processes of the host. `processes` returns their ID, parent, group,
+and state."""
+
+_TIMEOUT = r"""
+my $seconds = shift; my $pid = fork; defined $pid or exit 125;
+if (!$pid) { exec { $ARGV[0] } @ARGV; exit 127 }
+$SIG{ALRM} = sub { kill "TERM", $pid; waitpid($pid, 0); exit 124 };
+alarm($seconds); waitpid($pid, 0); exit($? & 127 ? 128 + ($? & 127) : $? >> 8);
+"""
+
+_RECORD = r"""
+my $pid = shift; my ($found) = processes("-p", $pid); $found or exit 1;
+my ($start, $sid) = (start($pid), sid($pid)); defined $start && $sid > 0 or exit 1;
+print "$pid (job) S $found->[1] $found->[2] $sid ", "0 " x 15, "$start\n", boot(), "\n";
+close(STDOUT) or exit 1;  # as on a full disk
+"""
+
+_MATCH = r"""
+my $pid = shift; print boot(), "\n";
+for (1 .. 5) {  # again if the process ends between two looks
+  my ($found) = processes("-p", $pid);
+  exit 0 if $found ? $found->[3] =~ /^Z/ : !kill(0, $pid) && $!{ESRCH};
+  my ($start, $sid) = (start($pid), sid($pid));
+  if ($found && defined $start && $sid > 0) {
+    print "$pid (job) S $found->[1] $found->[2] $sid ", "0 " x 15, "$start\n"; exit 0;
+  }
+  select(undef, undef, undef, 0.05);
+}
+exit 1;
+"""
+
+_TABLE = r"""
+my ($group, $session) = @ARGV;
+for (processes("-ax")) {
+  my ($pid, $parent, $pgid, $state) = @$_;
+  next if $state =~ /^Z/ || ($pgid == $group && sid($pid) != $session);
+  print " $pid:$parent:$pgid";
+}
+"""
+
+_NOW = r"""
+use Time::HiRes; print int(100 * Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC()));
+"""
+
+_SEEN_NOW = r"""
+my $start = start($$); defined $start or die "diavlos: macOS did not report a process start\n";
+print boot(), " $start\n";
+"""
+
+_STILL_RUNNING = r"""
+my ($boot, $seen, @ids) = @ARGV; exit 0 if boot() ne $boot;
+my @found = processes("-ax");
+for my $id (@ids) {
+  my @members = grep { sid($_->[0]) == $id } @found or next;
+  my $same = grep { my $start = start($_->[0]); defined $start && $start <= $seen } @members;
+  print $same ? "same" : "other", " $id\n";
+}
+"""
+
+_KILL_SESSIONS = r"""
+use Time::HiRes;
+my ($stop, $kill, @ids) = @ARGV; my %ids = map { $_ => 1 } @ids;
+sub now { return Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC()) }
+sub members {
+  return grep { $_ != $$ && $ids{sid($_)} } map { $_->[3] =~ /^Z/ ? () : $_->[0] } processes("-ax");
+}
+for (["TERM", $stop], ["KILL", $kill]) {
+  my ($signal, $seconds) = @$_; my $end = now() + $seconds;
+  kill $signal, members();
+  while (1) {
+    exit 0 if !members();
+    last if now() >= $end;
+    Time::HiRes::sleep(0.1);
+  }
+}
+print STDERR "diavlos: child processes in sessions @ids survived SIGKILL\n"; exit 1;
+"""
+
+
+def _perl(program: str, *arguments: str) -> str:
+    """Render running a Perl program.
+
+    Args:
+        program: The text of the program.
+        arguments: The arguments, as shell text that is already quoted.
+
+    Returns:
+        The shell command.
+    """
+    return " ".join([PERL, "-e", shlex.quote(program.strip()), "--", *arguments])
+
+
+def timeout_fallback(executable: str) -> str:
+    """Render shell that defines `timeout` on a host without it, as macOS is.
+
+    Put it before the first use in the same shell. The function exits as GNU `timeout` does: 124
+    if the time ran out, and otherwise as the command.
+
+    Args:
+        executable: The configured program. A path of the user's own gets no replacement.
+
+    Returns:
+        The shell text, which ends with a separator, or an empty string.
+    """
+    if executable != "timeout":
+        return ""
+    function = _perl(_TIMEOUT, '"$@"')
+    return f"command -v timeout >/dev/null 2>&1 || timeout() {{ {function}; }}; "
+
+
+def record_process_command(pid: str) -> str:
+    """Render printing a process and the boot of the host, in the format of Linux.
+
+    The first line has the fields of `/proc/<pid>/stat` that `job_files` reads, with zeros for the
+    others. The second line is the ID of the boot.
+
+    Args:
+        pid: Shell text for the process ID.
+
+    Returns:
+        The shell command, which fails if the process can't be identified.
+    """
+    return _perl(_PROCESSES + _RECORD, pid)
+
+
+def match_process_command(pid: str) -> str:
+    """Render printing the boot of the host, then a process as `record_process_command` does.
+
+    Args:
+        pid: Shell text for the process ID.
+
+    Returns:
+        The shell command. It prints only the boot if the process has ended, and fails if a process
+        that still runs can't be identified.
+    """
+    return _perl(_PROCESSES + _MATCH, pid)
+
+
+def process_table_command(group: str, session: str) -> str:
+    """Render printing ` <process>:<parent>:<group>` for each process that hasn't ended.
+
+    Args:
+        group: Shell text for a process group. Its members in another session are left out.
+        session: Shell text for the session of that group.
+
+    Returns:
+        The shell command.
+    """
+    return _perl(_PROCESSES + _TABLE, group, session)
+
+
+def now_command() -> str:
+    """Render printing the time in hundredths of a second, by a clock that is never set."""
+    return _perl(_NOW)
+
+
+def seen_now_command() -> str:
+    """Render printing the boot of the host and the start of a process that starts now."""
+    return _perl(_PROCESSES + _SEEN_NOW)
+
+
+def still_running_command(boot_id: str, seen_at: int, session_ids: str) -> str:
+    """Render printing `same` or `other`, and the ID, for each session that has a process.
+
+    Args:
+        boot_id: The boot during which the sessions were seen.
+        seen_at: The start from `seen_now_command` at which they were seen. A session is the same
+            one if a process in it started no later.
+        session_ids: The session IDs, separated by spaces.
+
+    Returns:
+        The shell command, which prints nothing after another boot.
+    """
+    return _perl(_PROCESSES + _STILL_RUNNING, shlex.quote(boot_id), str(seen_at), session_ids)
+
+
+def kill_sessions_command(session_ids: str, stop_seconds: int, kill_seconds: int) -> str:
+    """Render sending `SIGTERM`, then `SIGKILL`, to every process in some sessions.
+
+    Args:
+        session_ids: The session IDs, separated by spaces.
+        stop_seconds: The number of seconds the processes have to exit on `SIGTERM`.
+        kill_seconds: The number of seconds they have to exit on `SIGKILL`.
+
+    Returns:
+        The shell command, which fails if a process survives.
+    """
+    return _perl(_PROCESSES + _KILL_SESSIONS, str(stop_seconds), str(kill_seconds), session_ids)

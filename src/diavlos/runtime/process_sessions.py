@@ -14,6 +14,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, NamedTuple, cast
 
 from diavlos.exceptions import SessionSetupError
+from diavlos.macos_host import HAS_PROC, seen_now_command, still_running_command
 from diavlos.transport import Transport
 
 logger = logging.getLogger(__name__)
@@ -46,7 +47,8 @@ class ProcessSessions(NamedTuple):
     Attributes:
         ids: The session IDs. Empty if none is known, or all their processes are gone.
         boot_id: The boot of the host during which they were seen.
-        seen_at: The clock ticks from that boot until they were seen.
+        seen_at: The time from that boot until they were seen, in the unit in which the host
+            reports the start of a process: clock ticks on Linux.
     """
 
     ids: tuple[int, ...] = ()
@@ -91,12 +93,13 @@ class ProcessSessions(NamedTuple):
             TransportError: If the host doesn't tell its boot or the start of a process.
         """
         missing = shlex.quote(
-            "diavlos: Linux /proc is needed to kill child processes; "
+            "diavlos: Linux /proc or macOS is needed to kill child processes; "
             "use kill_children=False to leave them running"
         )
         output = await transport.run(
-            f"{{ cat {_BOOT_ID} && seen_at=$({_start_ticks('$$')}) && "
-            '[ "$seen_at" -gt 0 ] && printf "%s\\n" "$seen_at"; } || '
+            f"{{ if ! {HAS_PROC}; then {seen_now_command()}; else "
+            f"cat {_BOOT_ID} && seen_at=$({_start_ticks('$$')}) && "
+            '[ "$seen_at" -gt 0 ] && printf "%s\\n" "$seen_at"; fi; } || '
             f"{{ printf '%s\\n' {missing} >&2; exit 1; }}"
         )
         boot_id, seen_at = output.split()
@@ -115,10 +118,13 @@ class ProcessSessions(NamedTuple):
         Raises:
             TransportError: If the processes can't be looked up.
         """
+        ids = " ".join(map(str, self.ids))
+        on_macos = still_running_command(self.boot_id, self.seen_at, ids)
         output = await transport.run(
+            f"if ! {HAS_PROC}; then {on_macos}; exit $?; fi; "
             f"boot_id=$(cat {_BOOT_ID}) || exit 1; "
             f'[ "$boot_id" = {shlex.quote(self.boot_id)} ] || exit 0; '
-            f"for child_sid in {' '.join(map(str, self.ids))}; do "
+            f"for child_sid in {ids}; do "
             f'child_pids=$({shlex.quote(pgrep)} -s "$child_sid"); child_rc=$?; '
             'if [ "$child_rc" -gt 1 ]; then exit "$child_rc"; fi; '
             'if [ "$child_rc" -eq 1 ]; then continue; fi; '

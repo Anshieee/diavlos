@@ -53,6 +53,7 @@ from diavlos.runtime.docker_late_mounts import LateMountRoot
 from diavlos.runtime.docker_network import ContainerNetwork
 from diavlos.transport import LocalTransport, SSHTransport, Transport
 from diavlos.transport.releasing import release_time_limit
+from tests.processes import SETSID
 from tests.unit.fakes import registry_mock
 from tests.unit.forward.fakes import MasterRunner
 from tests.unit.session.fakes import RecordingMountManager
@@ -1959,7 +1960,7 @@ async def test_cancelled_copy_leaves_no_data(
 ) -> None:
     """The command runs on at the host without its ssh, and `docker cp` makes what is missing."""
     programs = {
-        "ssh": 'for command; do :; done\nsetsid sh -c "$command" & wait $!',
+        "ssh": f'for command; do :; done\n{SETSID} sh -c "$command" & wait $!',
         # One process, as the real one is: a child could outlive it and make the directory again.
         "docker": f'exec {sys.executable} -c {shlex.quote(_ENDLESS_COPY)} "$3"',
     }

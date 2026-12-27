@@ -49,6 +49,7 @@ class SSHFSProvider(MountProvider):
     _BUSY_POLL_SECONDS: ClassVar[float] = 0.1
 
     _CAPABILITY_SENTINEL: ClassVar[str] = "__DIAVLOS_CAPABILITY__:"
+    _MACOS_SENTINEL: ClassVar[str] = "__DIAVLOS_MACOS__"
     _MOUNT_PRESENT_SENTINEL: ClassVar[str] = "__DIAVLOS_MOUNT_PRESENT__"
     _MOUNT_ABSENT_SENTINEL: ClassVar[str] = "__DIAVLOS_MOUNT_ABSENT__"
     _STAT_HEALTHY_SENTINEL: ClassVar[str] = "__DIAVLOS_STAT_HEALTHY__"
@@ -104,7 +105,8 @@ class SSHFSProvider(MountProvider):
         """Verify required destination commands and select an unmount utility.
 
         Raises:
-            MountSetupError: If a command is missing or capability inspection fails.
+            MountSetupError: If the destination runs macOS, a command is missing, or capability
+                inspection fails.
         """
         try:
             output = await self._transport.run(self._capability_command())
@@ -112,6 +114,9 @@ class SSHFSProvider(MountProvider):
             msg = "Could not inspect SSHFS mount capabilities"
             raise MountSetupError(msg) from exc
 
+        if self._MACOS_SENTINEL in output.splitlines():
+            msg = "SSHFS mounts are not supported on a macOS session host"
+            raise MountSetupError(msg)
         available = {
             line.removeprefix(self._CAPABILITY_SENTINEL)
             for line in output.splitlines()
@@ -266,9 +271,11 @@ class SSHFSProvider(MountProvider):
         """Render a sentinel-producing command-presence inspection.
 
         Returns:
-            A shell command printing one sentinel per command found on the destination.
+            A shell command printing one sentinel per command found on the destination, and one
+            if the destination runs macOS.
         """
-        checks: list[str] = []
+        macos = shlex.quote(f"{self._MACOS_SENTINEL}\\n")
+        checks = [f'if [ "$(uname -s)" = Darwin ]; then printf {macos}; fi']
         for command in (*self._required_commands(), *self.unmount_executables):
             command_check = shlex.join(["command", "-v", command])
             sentinel = shlex.quote(f"{self._CAPABILITY_SENTINEL}{command}\\n")

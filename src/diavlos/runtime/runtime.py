@@ -16,6 +16,7 @@ from typing import Any, ClassVar
 from diavlos.concurrency import SETTLE_SECONDS
 from diavlos.exceptions import SessionSetupError
 from diavlos.forward.models import ResolvedForward, ResolvedReverseForward
+from diavlos.macos_host import HAS_PROC, kill_sessions_command, timeout_fallback
 from diavlos.mount.models import ResolvedMount
 from diavlos.registry import SessionRegistry
 from diavlos.registry.resources import OwnedResource, ResourceState, parse_owned_resource
@@ -420,7 +421,7 @@ class Runtime(ABC):
         Every local user can see a command line in the process list, and start a process whose
         command line matches the same pattern. Such a process must not count, or it would look
         like a runtime that no release can end. The user is read from `/proc`, because the
-        `pgrep` of BusyBox can't select by user.
+        `pgrep` of BusyBox can't select by user. macOS has no `/proc`, but its `pgrep` can.
 
         Args:
             pattern: An extended regular expression for the whole command line. It must not match
@@ -430,11 +431,17 @@ class Runtime(ABC):
             A command that exits 0 if a process matches, 1 if none does, and any other status if the
             lookup failed. It starts with `(`, so put a space after `$(`.
         """
+        pgrep = (
+            f"{shlex.quote(cls.timeout_executable)} {cls._runtime_timeout_seconds} "
+            f"{shlex.quote(cls.pgrep_executable)}"
+        )
+        matching = f"-f -- {shlex.quote(pattern)}"
         return (
-            # Without `/proc`, a running process would look absent.
-            "( [ -r /proc/self/status ] && own_uid=$(id -u) || exit 125; "
-            f"own_found=$({shlex.quote(cls.timeout_executable)} {cls._runtime_timeout_seconds} "
-            f"{shlex.quote(cls.pgrep_executable)} -f -- {shlex.quote(pattern)}) || exit $?; "
+            f"( {timeout_fallback(cls.timeout_executable)}own_uid=$(id -u) || exit 125; "
+            # On Linux without `/proc`, a running process would look absent.
+            'if [ ! -r /proc/self/status ]; then [ "$(uname -s)" = Darwin ] || exit 125; '
+            f'{pgrep} -U "$own_uid" {matching}; exit $?; fi; '
+            f"own_found=$({pgrep} {matching}) || exit $?; "
             'printf "%s\\n" "$own_found" | { own_rc=1; while read -r own_pid; do '
             'if grep -qs "^Uid:[[:space:]]*${own_uid}[[:space:]]" "/proc/$own_pid/status"; '
             'then echo "$own_pid"; own_rc=0; '
@@ -462,7 +469,8 @@ class Runtime(ABC):
             'if [ "$signal_rc" -gt 1 ]; then exit "$signal_rc"; fi; '
             'printf "%s\\n" "$signal_pids" | while read -r signal_pid; do '
             f'[ -z "$signal_pid" ] || kill -s {name} "$signal_pid" || '
-            '[ ! -e "/proc/$signal_pid" ] || exit 1; done || exit $?'
+            f'{{ if {HAS_PROC}; then [ ! -e "/proc/$signal_pid" ]; '
+            'else ! ps -p "$signal_pid" >/dev/null; fi; } || exit 1; done || exit $?'
         )
 
     @classmethod
@@ -557,8 +565,10 @@ class Runtime(ABC):
                 f"sleep {cls._child_poll_seconds}; done"
             )
 
+        on_macos = kill_sessions_command(sessions, stop_seconds, cls._child_kill_seconds)
         # One ID for each call: BusyBox rejects a list, with the status that means no match.
         await transport.run(
+            f"if ! {HAS_PROC}; then {on_macos}; exit $?; fi; "
             f"{signal_and_wait('TERM', stop_seconds)}; "
             f"{signal_and_wait('KILL', cls._child_kill_seconds)}; "
             f"printf '%s\\n' {survived} >&2; exit 1"

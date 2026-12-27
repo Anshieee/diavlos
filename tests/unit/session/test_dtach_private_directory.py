@@ -432,6 +432,8 @@ async def test_kill_fails_while_alive(
 @pytest.fixture
 def matched_by_another_user(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Have `pgrep -f` also match process 1, as if its command line imitated dtach."""
+    if sys.platform == "darwin":
+        pytest.skip("pgrep selects by user on macOS")
     if Path("/proc/1").stat().st_uid == os.getuid():
         pytest.skip("process 1 belongs to this user")
     pgrep = tmp_path / "pgrep"

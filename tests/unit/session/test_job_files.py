@@ -24,6 +24,7 @@ from diavlos.session.job_files import (
     validate_job_id,
     write_job_command,
 )
+from tests.processes import end_session
 from tests.unit.fakes import SHELLS
 
 
@@ -50,7 +51,7 @@ def session_shell(request: pytest.FixtureRequest) -> Iterator[subprocess.Popen[s
         start_new_session=True,
     ) as shell:
         yield shell
-        subprocess.run(["pkill", "-KILL", "-s", str(shell.pid)], check=False)
+        end_session(shell.pid)
 
 
 def _write(paths: JobPaths, command: str, **scope: object) -> None:

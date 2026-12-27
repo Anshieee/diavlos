@@ -173,6 +173,17 @@ async def test_required_capabilities() -> None:
     assert "__DIAVLOS_CAPABILITY__" in transport.run.call_args.args[0]
 
 
+async def test_macos_host_is_refused() -> None:
+    transport = MagicMock(spec=Transport)
+    transport.run.return_value = "__DIAVLOS_MACOS__\n__DIAVLOS_CAPABILITY__:sshfs\n"
+    provider = SSHFSProvider(transport, SSHFSConfig("alice@caller"))
+
+    with pytest.raises(MountSetupError, match="not supported on a macOS session host"):
+        await provider.check_capabilities()
+
+    assert "uname -s" in transport.run.call_args.args[0]
+
+
 async def test_prefers_fusermount3() -> None:
     """Catch choosing the legacy unmount tool when fusermount3 is available."""
     transport = MagicMock(spec=Transport)

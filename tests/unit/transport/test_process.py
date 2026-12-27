@@ -2,6 +2,7 @@
 """Tests for running a child process on the event loop."""
 
 import asyncio
+import contextlib
 import os
 import pty
 import shutil
@@ -16,6 +17,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from diavlos.transport.process import run_process
+from tests.processes import OWN_GROUP, SETSID
 
 
 async def test_captures_streams_and_status() -> None:
@@ -120,7 +122,7 @@ async def test_open_pipe_does_not_block() -> None:
     [
         'sleep 60 & echo "$!" > {}; wait',
         'sleep 60 & echo "$!" > {}; exit 0',
-        "timeout 60 sh -c 'echo $$ > {}; exec sleep 60'; true",
+        OWN_GROUP + " sh -c 'echo $$ > {}; exec sleep 60'; true",
     ],
     ids=["running-shell", "exited-shell", "group-of-its-own"],
 )
@@ -199,7 +201,7 @@ async def test_only_detached_child_is_killed(tmp_path: Path) -> None:
 async def test_reused_group_is_spared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The child is reaped and its group empty, but a process outside it holds the pipe."""
     pid_file = tmp_path / "pid"
-    command = f"setsid sh -c 'echo $$ > {pid_file}; exec sleep 5' & exit 0"
+    command = f"{SETSID} sh -c 'echo $$ > {pid_file}; exec sleep 5' & exit 0"
     killpg = MagicMock()
     monkeypatch.setattr(os, "killpg", killpg)
     monkeypatch.setattr("diavlos.transport.process._in_use", lambda _pid: True)
@@ -250,6 +252,7 @@ async def main():
 asyncio.run(main())
 """
     master, slave = pty.openpty()
+    os.set_blocking(master, False)
     try:
         caller = subprocess.Popen(
             [sys.executable, "-c", script],
@@ -260,6 +263,8 @@ asyncio.run(main())
         )
         echo_was_off = False
         while caller.poll() is None:
+            with contextlib.suppress(BlockingIOError):
+                os.read(master, 65536)  # a process on macOS ends only once its output is read
             echo_was_off |= not termios.tcgetattr(slave)[3] & termios.ECHO
             time.sleep(0.01)
         assert echo_was_off

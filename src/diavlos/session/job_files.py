@@ -19,6 +19,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
+from diavlos.macos_host import (
+    HAS_PROC,
+    match_process_command,
+    now_command,
+    process_table_command,
+    record_process_command,
+)
 from diavlos.private_directory import owned_root_command
 from diavlos.session.spool import SpoolPaths, scope_script, write_files_command
 
@@ -35,7 +42,8 @@ _POLL_SECONDS = 0.1
 _KILL_SECONDS = 2
 """Seconds that the processes of a job get after `SIGKILL` to exit."""
 
-_MATCH_PROCESS = r"""
+_MATCH_PROCESS = (
+    r"""
 job_state=pending
 if [ -f "$job_dir/pid" ]; then
   job_state=gone
@@ -43,9 +51,22 @@ if [ -f "$job_dir/pid" ]; then
   job_pid=${job_stat%% *}
   set -- ${job_stat##*) }
   job_group=$3 job_session=$4 job_start=${20}
-  read -r now_boot </proc/sys/kernel/random/boot_id
-  if [ "$job_boot" = "$now_boot" ] && { read -r now_stat <"/proc/$job_pid/stat"; } 2>/dev/null
-  then
+  now_stat=
+  if """
+    + HAS_PROC
+    + r"""; then
+    read -r now_boot </proc/sys/kernel/random/boot_id
+    { read -r now_stat <"/proc/$job_pid/stat"; } 2>/dev/null
+  else
+    now_boot=$("""
+    + match_process_command('"$job_pid"')
+    + r""") || exit 1
+    case $now_boot in *'
+'*) now_stat=${now_boot#*'
+'} now_boot=${now_boot%%'
+'*} ;; esac
+  fi
+  if [ "$job_boot" = "$now_boot" ] && [ -n "$now_stat" ]; then
     set -- ${now_stat##*) }
     if [ "${20}" != "$job_start" ]; then job_group=
     else case $1 in Z|X) ;; *) job_state=alive ;; esac
@@ -54,6 +75,7 @@ if [ -f "$job_dir/pid" ]; then
   [ "$job_boot" = "$now_boot" ] || job_group=
 fi
 """
+)
 """Shell that sets `job_state` to `pending`, `alive`, or `gone`, and names the recorded process.
 
 `job_group` is empty if the group of the recorded process can't exist any more. While a group has
@@ -61,7 +83,7 @@ members, the host gives its ID to no new process.
 
 A process is the recorded one only if it started at the same time after the same boot, because a
 host reuses process IDs. The fields of `/proc/<pid>/stat` are counted after the last `)`, since
-the program name before it can hold spaces.
+the program name before it can hold spaces. `macos_host` prints the same fields.
 """
 
 
@@ -169,10 +191,13 @@ def _runner(paths: JobPaths, script: str) -> str:
     process, exit_code = shlex.quote(paths.process), shlex.quote(paths.exit_code)
     process_part = shlex.quote(paths.partial_process)
     exit_code_part = shlex.quote(paths.partial_exit_code)
+    record_on_macos = record_process_command('"$job_pid"')
     return (
         "set +e\n"
         "job_pid=$(exec sh -c 'echo \"$PPID\"')\n"
+        f"if {HAS_PROC}; then "
         f'\\cat "/proc/$job_pid/stat" /proc/sys/kernel/random/boot_id >| {process_part}; '
+        f"else {record_on_macos} >| {process_part}; fi; "
         "job_recorded=$?\n"
         f'\\mv -f -- {process_part} {process} && [ "$job_recorded" = 0 ] || exit\n'
         f"[ ! -e {shlex.quote(paths.cancel)} ] || exit\n"
@@ -278,16 +303,19 @@ def cancel_command(paths: JobPaths, grace_seconds: int) -> str:
     """
     # Read from /proc, because an image can lack pgrep. A process that wasn't reaped has ended.
     # The groups 0 and 1 are never added, because `kill` takes -0 and -1 for other processes.
+    table = process_table_command('"$job_root"', '"$job_session"')
     find_processes = (
         "find_processes() {\n"
         "  job_table=\n"
-        "  for job_file in /proc/[0-9]*/stat; do\n"
+        f"  if ! {HAS_PROC}; then\n"
+        f"    job_table=$({table}) || exit 1\n"
+        "  else for job_file in /proc/[0-9]*/stat; do\n"
         '    { read -r now_stat <"$job_file"; } 2>/dev/null || continue\n'
         "    set -- ${now_stat##*) }\n"
         "    case $1 in Z|X) continue ;; esac\n"
         '    [ "$3" != "$job_root" ] || [ "$4" = "$job_session" ] || continue\n'
         '    job_table="$job_table ${now_stat%% *}:$2:$3"\n'
-        "  done\n"
+        "  done; fi\n"
         "  job_found=' ' job_grew=1\n"
         '  while [ "$job_grew" = 1 ]; do\n'
         "    job_grew=0\n"
@@ -314,6 +342,7 @@ def cancel_command(paths: JobPaths, grace_seconds: int) -> str:
     # last look at the processes starts after the time has passed, however long a look takes.
     end_processes = (
         "read_now() {\n"
+        f"  if ! {HAS_PROC}; then job_now=$({now_command()}) || exit 1; return; fi\n"
         "  read -r job_up job_rest </proc/uptime || exit 1\n"
         "  job_now=$((${job_up%.*} * 100 + 1${job_up#*.} - 100))\n"
         "}\n"

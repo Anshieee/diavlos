@@ -567,6 +567,20 @@ def test_ssh_private_control_directory(tmp_path, monkeypatch) -> None:
     assert stat.S_IMODE(directory.stat().st_mode) == 0o700
 
 
+def test_ssh_control_directory_on_macos(monkeypatch) -> None:
+    """A control socket under the temporary directory of a macOS user has too long a path."""
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    monkeypatch.setattr("tempfile.gettempdir", lambda: "/var/folders/xx/" + "y" * 30 + "/T")
+    monkeypatch.setattr("sys.platform", "darwin")
+
+    control_path = SSHTransport(host="remote-host", address_family="inet").control_path
+
+    assert control_path is not None
+    assert Path(control_path).parent == Path(f"/tmp/diavlos-ssh-{os.getuid()}")
+    # ssh appends 17 characters while it makes the socket, and `%C` stands for 40.
+    assert len(control_path) - len("%C") + 40 + 17 < 104
+
+
 def test_ssh_exposed_control_directory(tmp_path, monkeypatch, caplog) -> None:
     """A control directory others can reach is never used to share a connection."""
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))

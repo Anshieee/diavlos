@@ -16,6 +16,7 @@ from typing import Any
 
 from diavlos.command import Command
 from diavlos.exceptions import SessionSetupError, SessionStateError
+from diavlos.macos_host import timeout_fallback
 from diavlos.mount.models import ResolvedMount
 from diavlos.private_directory import owned_root_command, private_directory_command
 from diavlos.registry import SessionRegistry
@@ -304,6 +305,7 @@ class DtachRuntime(Runtime):
         )
         processes = cls.own_processes_command(cls._process_pattern(cls.recorded_locator(data)))
         output = await transport.run(
+            f"{timeout_fallback(cls.timeout_executable)}"
             f"dtach_pids=$( {processes} ); dtach_rc=$?; "  # `$((` would start arithmetic
             'if [ "$dtach_rc" -eq 1 ]; then exit 0; fi; '
             'if [ "$dtach_rc" -ne 0 ]; then exit "$dtach_rc"; fi; '
@@ -445,7 +447,11 @@ class DtachRuntime(Runtime):
                 ]
             )
             grace = [
-                f"{shlex.quote(cls.timeout_executable)} {stop_timeout} sh -c {shlex.quote(wait)}",
+                (
+                    f"{timeout_fallback(cls.timeout_executable)}"
+                    f"{shlex.quote(cls.timeout_executable)} {stop_timeout} "
+                    f"sh -c {shlex.quote(wait)}"
+                ),
                 'dtach_rc=$?; if [ "$dtach_rc" -eq 0 ]; then exit 0; fi',
                 'if [ "$dtach_rc" -ne 124 ]; then exit "$dtach_rc"; fi',
             ]

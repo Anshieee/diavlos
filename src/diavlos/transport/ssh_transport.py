@@ -4,6 +4,7 @@ import os
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 from collections.abc import Sequence
 from pathlib import Path
@@ -22,9 +23,9 @@ logger = logging.getLogger(__name__)
 def control_directory_name() -> str:
     """Return the name of this user's SSH control-socket directory.
 
-    The directory's parent is an absolute `XDG_RUNTIME_DIR` or the temporary directory, so it
-    depends on the environment. The name doesn't, so a process with another environment can still
-    recognize a recorded control socket as one Diavlos made.
+    The directory's parent is an absolute `XDG_RUNTIME_DIR`, `/tmp` on macOS, or the temporary
+    directory, so it depends on the environment. The name doesn't, so a process with another
+    environment can still recognize a recorded control socket as one Diavlos made.
 
     Returns:
         The directory name, which embeds the user ID.
@@ -45,7 +46,14 @@ def control_directory() -> Path | None:
     """
     runtime_dir = os.environ.get("XDG_RUNTIME_DIR")
     # A relative or unnormalized base would name sockets a later process refuses to close.
-    base = runtime_dir if runtime_dir and Path(runtime_dir).is_absolute() else tempfile.gettempdir()
+    if runtime_dir and Path(runtime_dir).is_absolute():
+        base = runtime_dir
+    elif sys.platform == "darwin":
+        # The path of a socket has at most 103 characters there, and the temporary directory of a
+        # user takes about 50 of them. The checks below make a shared parent safe.
+        base = "/tmp"
+    else:
+        base = tempfile.gettempdir()
     directory = Path(os.path.normpath(base)) / control_directory_name()
     try:
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)

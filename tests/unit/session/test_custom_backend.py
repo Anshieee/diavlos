@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -98,6 +99,8 @@ async def test_other_user_process(
     diavlos: Diavlos, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Every local user can start a process whose command line names the FIFO."""
+    if sys.platform == "darwin":
+        pytest.skip("pgrep selects by user on macOS")
     if Path("/proc/1").stat().st_uid == os.getuid():
         pytest.skip("process 1 belongs to this user")
     pgrep = tmp_path / "pgrep"

@@ -62,7 +62,10 @@ jobs:
       - name: Install locked dependencies
         run: uv sync --locked
       - name: Install session executables
-        run: brew install tmux dtach
+        run: |
+          brew install tmux dtach
+          # A command over SSH doesn't read the profile that puts Homebrew on PATH.
+          echo 'export PATH="/opt/homebrew/bin:$PATH"' | tee -a ~/.zshenv >> ~/.bashrc
       # The runner is its own SSH host. It is discarded after the job, and so is the key.
       - name: Prepare SSH to this runner
         run: |
@@ -73,7 +76,7 @@ jobs:
           chmod 600 ~/.ssh/authorized_keys
           chmod go-w ~
           ssh-keyscan localhost >> ~/.ssh/known_hosts
-          ssh -o BatchMode=yes -o ConnectTimeout=10 localhost true
+          ssh -o BatchMode=yes -o ConnectTimeout=10 localhost command -v tmux dtach
       # The runner has no Docker daemon, and SSHFS mounts onto macOS are not supported.
       - name: Run the integration tests
         shell: bash # Sets pipefail, so that a failed test fails the step.
@@ -86,52 +89,12 @@ jobs:
           # A test skips itself when something it needs is missing, and here nothing may be.
           ! grep '^SKIPPED' "$RUNNER_TEMP/tests.log"
 
-  probe:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, macos-15-intel]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+  probe-docker:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
     steps:
-      - run: brew install tmux dtach
       - run: |
-          cat > "$RUNNER_TEMP/probe.py" <<'EOF'
-          import os, pty, subprocess, time, signal
-          def sh(c):
-              r = subprocess.run(c, shell=True, capture_output=True, text=True)
-              print("$", c, "->", r.returncode); print((r.stdout + r.stderr)[:2500], flush=True)
-          for t in "timeout gtimeout pgrep pkill setsid findmnt base64 stat perl python3 ps lsof tmux dtach sshfs docker nc ss find".split():
-              sh("command -v " + t)
-          sh("sw_vers; uname -m; sysctl hw.model kern.bootsessionuuid kern.boottime kern.hv_support")
-          sh("pgrep -s 1"); sh("man pgrep | col -b | head -90"); sh("ps -L")
-          sh("sh --version; ssh -V; echo $TMPDIR; ls -ld /tmp; id")
-          pid, fd = pty.fork()
-          if pid == 0:
-              os.execv("/bin/bash", ["bash", "--norc", "-i"])
-          os.write(fd, b"nohup sleep 9001 >/dev/null 2>&1 &\n"); time.sleep(1)
-          sleep = int(subprocess.run("pgrep -f '[s]leep 9001'", shell=True, capture_output=True, text=True).stdout)
-          def look(what):
-              print("==", what)
-              sh(f"ps -o pid,ppid,pgid,sess,tty,tdev,stat,lstart,etime,uid,command -p {pid},{sleep}")
-              for p in (pid, sleep):
-                  try: print("getsid", p, os.getsid(p))
-                  except OSError as e: print("getsid", p, e)
-              sh(f"/usr/bin/perl -e 'print syscall(310, {sleep}), qq(\\n)'")
-              tty = subprocess.run(f"ps -o tty= -p {sleep}", shell=True, capture_output=True, text=True).stdout.strip()
-              sh(f"pgrep -t {tty}; pgrep -g {pid}")
-          look("leader alive")
-          os.kill(pid, signal.SIGKILL); os.waitpid(pid, 0); time.sleep(1)
-          look("leader dead")
-          os.close(fd); time.sleep(1)
-          look("master closed")
-          os.kill(sleep, 9)
-          sh("/usr/bin/perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e 'print clock_gettime(CLOCK_MONOTONIC)'")
-          sh("sh -c 'kill -s TERM -- -99999'")
-          EOF
-          python3 "$RUNNER_TEMP/probe.py"
-      - if: always()
-        run: |
+          sysctl kern.hv_support
           brew install colima docker
           colima start --cpu 2 --memory 4
           docker version
