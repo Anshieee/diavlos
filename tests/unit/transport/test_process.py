@@ -180,10 +180,11 @@ async def test_grouped_child_has_empty_input() -> None:
 
 
 async def test_detached_child_leads_session() -> None:
-    result = await run_process("ps -o sid= -p $$; echo $$", capture_output=True, detach=True)
+    script = "import os; print(os.getsid(0), os.getpid())"
+    result = await run_process([sys.executable, "-c", script], capture_output=True, detach=True)
 
-    session, shell = result.stdout.split()
-    assert session == shell
+    session, child = result.stdout.split()
+    assert session == child
 
 
 async def test_only_detached_child_is_killed(tmp_path: Path) -> None:
@@ -249,6 +250,7 @@ async def main():
     await asyncio.sleep(1)
     task.cancel()
     await asyncio.wait([task])
+    await asyncio.sleep(0.5)  # macOS takes the terminal away once its session leader has ended
 asyncio.run(main())
 """
     master, slave = pty.openpty()
@@ -261,14 +263,16 @@ asyncio.run(main())
             stderr=slave,
             start_new_session=True,
         )
-        echo_was_off = False
+        echo_was_off, echo = False, True
         while caller.poll() is None:
             with contextlib.suppress(BlockingIOError):
                 os.read(master, 65536)  # a process on macOS ends only once its output is read
-            echo_was_off |= not termios.tcgetattr(slave)[3] & termios.ECHO
+            with contextlib.suppress(termios.error):
+                echo = bool(termios.tcgetattr(slave)[3] & termios.ECHO)
+            echo_was_off |= not echo
             time.sleep(0.01)
         assert echo_was_off
-        assert termios.tcgetattr(slave)[3] & termios.ECHO
+        assert echo
         assert caller.returncode == 0
     finally:
         os.close(master)

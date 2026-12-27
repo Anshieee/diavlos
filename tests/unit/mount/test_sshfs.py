@@ -20,6 +20,7 @@ from diavlos.exceptions import (
 from diavlos.mount import MountAccess, MountHealth, MountSpec, ResolvedMount, SSHFSConfig
 from diavlos.mount.sshfs import SSHFSProvider
 from diavlos.transport import Transport
+from tests.processes import linux_commands
 from tests.unit.fakes import SHELLS
 
 TAG = "diavlos-0123456789abcdef0123456789abcdef"
@@ -480,6 +481,7 @@ def test_state_command_output(
     assert result.stdout == expected
 
 
+@linux_commands
 @pytest.mark.parametrize("shell", SHELLS)
 def test_stop_ends_own_processes(tmp_path: Path, shell: str) -> None:
     """Even one that ignores SIGTERM: left running, it could still make the mount."""

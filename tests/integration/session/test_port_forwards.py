@@ -49,7 +49,7 @@ async def test_forwarded_port_is_reachable(
     assert forward.spec.remote_port == remote_port
     assert forward.tunnelled is True
 
-    await session.run_cmd(f"python3 -m http.server {remote_port} --bind 127.0.0.1")
+    await session.run_cmd(support.http_server(remote_port))
     await waiting.wait_until(
         lambda: f"served-{session_name}" in support.fetch(forward.local_port),
         description="the forwarded port answering",
@@ -92,7 +92,7 @@ async def test_dead_tunnel_is_restored(
     )
     assert isinstance(session, TmuxSession)
     forward = session.forwards[0]
-    await session.run_cmd(f"python3 -m http.server {remote_port} --bind 127.0.0.1")
+    await session.run_cmd(support.http_server(remote_port))
     await waiting.wait_until(
         lambda: f"served-{session_name}" in support.fetch(forward.local_port),
         description="the forwarded port answering",
@@ -141,8 +141,8 @@ async def test_concurrent_connections(
     )
     assert isinstance(session, TmuxSession)
     forward = session.forwards[0]
-    # http.server handles each connection on its own thread, so held connections do not queue.
-    await session.run_cmd(f"python3 -m http.server {remote_port} --bind 127.0.0.1")
+    # The server handles each connection on its own thread, so held connections do not queue.
+    await session.run_cmd(support.http_server(remote_port))
     await waiting.wait_until(
         lambda: f"served-{session_name}" in support.fetch(forward.local_port),
         description="the forwarded port answering",
@@ -198,7 +198,7 @@ async def test_add_remove_while_running(
         workspace=workspace,
     )
     assert isinstance(session, TmuxSession)
-    await session.run_cmd(f"python3 -m http.server {remote_port} --bind 127.0.0.1")
+    await session.run_cmd(support.http_server(remote_port))
 
     forward = (await session.add_forwards([ForwardSpec(remote_port=remote_port)]))[0]
     await waiting.wait_until(
@@ -239,7 +239,7 @@ async def test_ignores_ssh_config_forwards(
     assert isinstance(session, TmuxSession)
     support.add_finalizer(request, session.terminate)
     forward = session.forwards[0]
-    await session.run_cmd(f"python3 -m http.server {remote_port} --bind 127.0.0.1")
+    await session.run_cmd(support.http_server(remote_port))
     await waiting.wait_until(
         lambda: f"served-{session_name}" in support.fetch(forward.local_port),
         description="the forwarded port answering",

@@ -280,6 +280,20 @@ async def mount_is_present(transport: Transport, mount_path: str) -> bool:
     return provider_output == "0"
 
 
+def http_server(port: int) -> str:
+    """Render serving the current directory over HTTP, with a thread for each connection.
+
+    `python3 -m http.server` first looks up the name of its address, which can take longer on macOS
+    than a test waits.
+    """
+    script = (
+        "import http.server as h, socketserver as s; "
+        "s.ThreadingTCPServer.allow_reuse_address = True; "
+        f's.ThreadingTCPServer(("127.0.0.1", {port}), h.SimpleHTTPRequestHandler).serve_forever()'
+    )
+    return f"python3 -c {shlex.quote(script)}"
+
+
 def fetch(port: int) -> str:
     """Read one HTTP response from a local port, raising if nothing answers."""
     with socket.create_connection(("127.0.0.1", port), timeout=2) as client:

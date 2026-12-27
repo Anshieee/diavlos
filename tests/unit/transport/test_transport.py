@@ -220,7 +220,7 @@ async def test_ssh_rejects_empty_local_path(mock_run: MagicMock, method: str) ->
 async def test_local_wraps_start_failure(method: str) -> None:
     """A command that is too long can't be started at all."""
     with pytest.raises(TransportError, match="Argument list too long"):
-        await getattr(LocalTransport(), method)("true " + "x" * 200_000)
+        await getattr(LocalTransport(), method)("true " + "x" * 2_000_000)
 
 
 @pytest.mark.parametrize(

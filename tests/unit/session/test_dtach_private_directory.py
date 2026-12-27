@@ -38,6 +38,7 @@ from diavlos.runtime.runtime import RuntimeStatus
 from diavlos.session_root import SESSION_ROOT_FIELD, session_root_path
 from diavlos.session_type import SessionType
 from diavlos.transport import LocalTransport, Transport
+from tests.processes import linux_commands
 from tests.unit.fakes import SHELLS
 
 ROOT = "/tmp/diavlos-session"
@@ -483,6 +484,7 @@ def test_kill_signals_own_processes(tmp_path: Path, shell: str) -> None:
         assert signaled.read_text().splitlines() == [f"TERM {process.pid}", f"KILL {process.pid}"]
 
 
+@linux_commands
 @pytest.mark.parametrize("shell", SHELLS)
 async def test_probe_needs_process_owner(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shell: str

@@ -57,6 +57,8 @@ if [ -f "$job_dir/pid" ]; then
     + r"""; then
     read -r now_boot </proc/sys/kernel/random/boot_id
     { read -r now_stat <"/proc/$job_pid/stat"; } 2>/dev/null
+  elif [ -z "$job_pid" ]; then
+    now_boot=
   else
     now_boot=$("""
     + match_process_command('"$job_pid"')

@@ -22,7 +22,7 @@ OWN_GROUP = "timeout 60" if shutil.which("timeout") else "perl -e 'setpgrp; exec
 linux_commands = pytest.mark.skipif(
     sys.platform == "darwin", reason="a macOS host runs the programs of diavlos.macos_host instead"
 )
-"""Marks a test of the commands that read `/proc`, or that filter what `pgrep` finds."""
+"""Marks a test of the commands that read `/proc`, filter what `pgrep` finds, or manage mounts."""
 
 
 def is_running(pid: int) -> bool:

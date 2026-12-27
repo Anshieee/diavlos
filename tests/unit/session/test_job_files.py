@@ -318,7 +318,7 @@ def test_read_returns_a_byte_range(paths: JobPaths) -> None:
     Path(paths.stdout).write_bytes("aé\0b".encode())
 
     assert base64.b64decode(_sh(read_command(paths.stdout, 1, 3))) == "é\0".encode()
-    assert _sh(read_command(paths.stdout, 5, 3)) == ""
+    assert _sh(read_command(paths.stdout, 5, 3)).strip() == ""
     with pytest.raises(subprocess.CalledProcessError):
         _sh(read_command(f"{paths.stdout}-missing", 0, 3))
 
