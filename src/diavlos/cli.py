@@ -320,6 +320,8 @@ async def create(file: RegistryFile, args: argparse.Namespace) -> int:
         options = {"workspace": workspace}
         if session_type is SessionType.TMUX:
             options["session_name"] = args.name
+        elif session_type is SessionType.SCREEN:
+            options["session_name"] = args.name
         else:
             options["keep_log"] = args.keep_log
     async with file.locked() as registry:
@@ -827,6 +829,9 @@ def build_parser() -> argparse.ArgumentParser:
     tmux = types.add_parser("tmux", parents=[host], help="a tmux session")
     tmux.add_argument("name", help="name of the tmux session")
     tmux.add_argument("workspace", help="directory the session starts in")
+    screen = types.add_parser("screen", parents=[host], help="a GNU screen session")
+    screen.add_argument("name", help="name of the screen session")
+    screen.add_argument("workspace", help="directory the session starts in")
     dtach = types.add_parser("dtach", parents=[host], help="a dtach session")
     dtach.add_argument("workspace", help="directory recorded for the session; not entered")
     dtach.add_argument("--keep-log", action="store_true", help="keep a log of the output")
