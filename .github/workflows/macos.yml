@@ -77,14 +77,22 @@ jobs:
           chmod go-w ~
           ssh-keyscan localhost >> ~/.ssh/known_hosts
           ssh -o BatchMode=yes -o ConnectTimeout=10 localhost command -v tmux dtach
-      # The runner has no Docker daemon, and SSHFS mounts onto macOS are not supported.
+      - name: Install FUSE-T
+        run: |
+          brew tap macos-fuse-t/homebrew-cask
+          brew trust macos-fuse-t/homebrew-cask
+          brew install --cask fuse-t fuse-t-sshfs
+      # The runner has no Docker daemon.
       - name: Run the integration tests
         shell: bash # Sets pipefail, so that a failed test fails the step.
         env:
           DIAVLOS_TEST_SSH_HOST: localhost
+          DIAVLOS_TEST_SSHFS_SOURCE_HOST: localhost
         run: |
+          mkdir "$RUNNER_TEMP/sshfs-source"
+          export DIAVLOS_TEST_SSHFS_SOURCE_PATH="$RUNNER_TEMP/sshfs-source"
           eval "$(ssh-agent)" # A test forwards the agent.
           ssh-add -q ~/.ssh/id_ed25519
-          uv run pytest --run-integration -m "integration and not docker and not sshfs" -rs | tee "$RUNNER_TEMP/tests.log"
+          uv run pytest --run-integration -m "integration and not docker" -rs | tee "$RUNNER_TEMP/tests.log"
           # A test skips itself when something it needs is missing, and here nothing may be.
           ! grep '^SKIPPED' "$RUNNER_TEMP/tests.log"

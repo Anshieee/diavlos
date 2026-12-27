@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The commands for a macOS host. The tests of the sessions and jobs run them on macOS."""
 
+import contextlib
+import os
 import shlex
 import shutil
 import signal
@@ -173,3 +175,40 @@ async def test_unreadable_start_is_not_another_session(monkeypatch: pytest.Monke
                 await recorded.still_running(LocalTransport(), "pgrep")
         finally:
             process.kill()
+
+
+@needs_perl
+def test_stop_mount() -> None:
+    """A process that only names the tag, as in a path, isn't one that makes the mount."""
+    tag = "diavlos-0123456789abcdef0123456789abcdef"
+    commands = [f"fsname={tag}", f"--volname {tag}", f"/mounts/{tag}"]
+    processes = [
+        subprocess.Popen(["/bin/sh", "-c", f"sleep 30; : {text}"], start_new_session=True)
+        for text in commands
+    ]
+    try:
+        subprocess.run(["/bin/sh", "-c", macos_host.stop_mount_command(tag)], check=True)
+
+        assert [process.poll() for process in processes] == [-signal.SIGTERM, -signal.SIGTERM, None]
+    finally:
+        for process in processes:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="needs macOS")
+def test_mount_sources(tmp_path: Path) -> None:
+    def sources(path: str) -> subprocess.CompletedProcess[str]:
+        command = macos_host.mount_sources_command(path)
+        return subprocess.run(
+            ["/bin/sh", "-c", command], check=False, capture_output=True, text=True
+        )
+
+    (tmp_path / "link").symlink_to("/")
+    assert sources("/").stdout.startswith("/dev/disk")
+    assert sources("/dev").stdout == "devfs\n"
+    assert sources(f"{tmp_path}/link/dev").stdout == "devfs\n"
+    for path in (str(tmp_path), f"{tmp_path}/absent/child"):
+        absent = sources(path)
+        assert (absent.returncode, absent.stdout, absent.stderr) == (1, "", "")

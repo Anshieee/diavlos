@@ -3,6 +3,7 @@
 
 import contextlib
 import shlex
+import sys
 import uuid
 from pathlib import Path
 
@@ -12,8 +13,10 @@ import pytest
 from diavlos import Diavlos
 from diavlos.exceptions import (
     MountRecoveryError,
+    MountSetupError,
     SessionCleanupError,
     SessionExecutionError,
+    SessionSetupError,
     SessionStateError,
 )
 from diavlos.mount import MountAccess, MountManager, MountSpec, ResolvedMount
@@ -247,6 +250,33 @@ async def test_leftover_mount_keeps_root(
     assert diavlos.list_sessions(include_incomplete=True) == []
 
 
+async def test_failed_mount_leaves_nothing(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    local_tmux_transport: object,
+    sshfs_environment: SSHFSEnvironment,
+    diavlos: Diavlos,
+) -> None:
+    """On macOS, sshfs doesn't exit if it can't mount, and neither does the server that it starts."""
+    monkeypatch.setattr(SSHFSProvider, "macos_mount_timeout_seconds", 5)
+    token = uuid.uuid4().hex
+    target = _target(token)
+    _cleanup(request, diavlos, sshfs_environment, target)
+
+    with pytest.raises(SessionSetupError):
+        await diavlos.create_session(
+            SessionType.TMUX,
+            session_name=f"diavlos-{token}",
+            workspace="/tmp",
+            mounts=[MountSpec(f"{sshfs_environment.source_path}/{token}", target)],
+            mount_config=sshfs_environment.config,
+        )
+
+    assert not Path(target).exists()
+    assert target not in await sshfs_environment.transport.run("ps -axww -o command=")
+    assert diavlos.list_sessions(include_incomplete=True) == []
+
+
 async def test_staged_mount_point(
     request: pytest.FixtureRequest,
     local_tmux_transport: object,
@@ -272,6 +302,11 @@ async def test_staged_mount_point(
     manager = MountManager(sshfs_environment.transport, diavlos.registry, session.handle_id)
     specs = [MountSpec(sshfs_environment.source_path, f"/{token}/{i}") for i in range(2)]
 
+    if sys.platform == "darwin":
+        # A container runs in a virtual machine there, which doesn't see the mounts.
+        with pytest.raises(MountSetupError, match="macOS session host"):
+            await manager.prepare(specs, staged=True)
+        return
     mounts = await manager.prepare(specs, staged=True)
     for mount in mounts:
         _cleanup(request, diavlos, sshfs_environment, mount.host_path)
@@ -280,7 +315,7 @@ async def test_staged_mount_point(
     for mount in mounts:
         assert mount.host_path == f"{root}/mounts/{mount.tag}"
         source = await sshfs_environment.transport.run(
-            f"findmnt -rn -o SOURCE --mountpoint {shlex.quote(mount.host_path)}"
+            SSHFSProvider(sshfs_environment.transport)._source_query(mount.host_path)
         )
         assert source.strip() == mount.tag
         path = shlex.quote(f"{mount.host_path}/{name}")

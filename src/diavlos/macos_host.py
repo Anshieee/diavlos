@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Commands for a macOS session host, which has no `/proc`, no `timeout`, and no `pgrep -s`.
+"""Commands for a macOS session host, which has no `/proc`, `timeout`, `findmnt`, or `pgrep -s`.
 
 `ps` on macOS doesn't report the session of a process, and reports its start only by a clock that
 can be changed. The programs here therefore ask the kernel, through the Perl that macOS includes.
 They fail if the kernel doesn't answer, so that a process is never taken for another one or for
-one that has ended.
+one that has ended. The table of mounts is read in the same way, because the text that `mount`
+prints is ambiguous.
 
 Every command is rendered without knowing the host, so the shell chooses on the host: a host with a
 readable `/proc` never runs these programs.
@@ -139,6 +140,43 @@ for (["TERM", $stop], ["KILL", $kill]) {
 print STDERR "diavlos: child processes in sessions @ids survived SIGKILL\n"; exit 1;
 """
 
+# 347 is getfsstat64, where flag 2 means that no file system is asked, so one that hangs can't block
+# it. A record has 2168 bytes, with the mount point at byte 88 and the source at byte 1112.
+_MOUNT_SOURCES = r"""
+use strict; use warnings; use Cwd (); use File::Basename;
+my $size = 2168; my $path = shift;
+# The mount point itself isn't resolved, because its file system can hang.
+my $parent = Cwd::realpath(dirname($path)); exit 1 if !defined $parent;
+$path = ($parent eq "/" ? "" : $parent) . "/" . basename($path);
+my $count = syscall(347, 0, 0, 2); $count > 0 or die "diavlos: macOS did not list its mounts\n";
+my $table = "\0" x ($size * ($count + 16));
+$count = syscall(347, $table, length($table), 2);
+$count > 0 or die "diavlos: macOS did not list its mounts\n";
+my @sources = map { $_->[1] } grep { $_->[0] eq $path }
+  map { [unpack("x88 Z1024 Z1024", substr($table, $_ * $size, $size))] } 0 .. $count - 1;
+s{^fuse-t:/}{} for @sources;
+print "$_\n" for @sources; exit(@sources ? 0 : 1);
+"""
+
+_STOP_MOUNT = r"""
+use Time::HiRes;
+my ($tag, $pattern) = @ARGV;
+sub making {
+  my @options = ("-xww", "-U", $<, "-o", "pid=", "-o", "command=");
+  open(my $ps, "-|", "/bin/ps", @options) or die "diavlos: ps: $!\n";
+  my @lines = <$ps>; close($ps) && @lines or die "diavlos: ps failed\n";
+  # An ssh that carries the command on the same machine can be a shared connection.
+  my @making = grep { /$pattern/ && !m{^\s*\d+\s+(\S*/)?ssh\s} } @lines;
+  return grep { $_ != $$ } map { /^\s*(\d+)/ } @making;
+}
+for my $poll (0 .. 40) {
+  my @left = making() or exit 0;
+  kill $poll < 20 ? "TERM" : "KILL", @left if $poll == 0 || $poll == 10 || $poll >= 20;
+  Time::HiRes::sleep(0.1);
+}
+print STDERR "diavlos: a process still tries to make the mount named diavlos-$tag\n"; exit 1;
+"""
+
 
 def _perl(program: str, *arguments: str) -> str:
     """Render running a Perl program.
@@ -251,3 +289,32 @@ def kill_sessions_command(session_ids: str, stop_seconds: int, kill_seconds: int
         The shell command, which fails if a process survives.
     """
     return _perl(_PROCESSES + _KILL_SESSIONS, str(stop_seconds), str(kill_seconds), session_ids)
+
+
+def mount_sources_command(path: str) -> str:
+    """Render printing the source name of each mount at a path, without a FUSE-T prefix.
+
+    Args:
+        path: The path.
+
+    Returns:
+        The shell command, which exits with 1 if nothing is mounted at the path.
+    """
+    return _perl(_MOUNT_SOURCES, shlex.quote(path))
+
+
+def stop_mount_command(tag: str) -> str:
+    """Render ending the user's processes that were started to make a tagged mount.
+
+    These are sshfs, the NFS server of FUSE-T, and a shell that has yet to start them.
+
+    Args:
+        tag: The source name of the mount.
+
+    Returns:
+        A shell command that sends `SIGTERM` twice, then `SIGKILL` after two seconds, and fails if a
+        process is left after four.
+    """
+    # Bracketed, so that the pattern doesn't match the processes of this command itself.
+    pattern = f"(fsname=|volname[= ])[{tag[0]}]{tag[1:]}"
+    return _perl(_STOP_MOUNT, shlex.quote(tag.removeprefix("diavlos-")), shlex.quote(pattern))

@@ -290,7 +290,7 @@ async def test_sshfs_unmount_single_program(
     await provider.unmount("/dst", "diavlos-" + "0" * 32)
 
     rendered = _rendered(transport)
-    assert "; then /opt/bin/fusermount3 -u -- /dst; else " in rendered
+    assert "; else /opt/bin/fusermount3 -u -- /dst; fi" in rendered
 
 
 async def test_sshfs_unmount_falls_through(

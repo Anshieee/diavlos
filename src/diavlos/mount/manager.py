@@ -18,6 +18,7 @@ from diavlos.exceptions import (
     MountRecoveryError,
     MountSetupError,
 )
+from diavlos.macos_host import IS_MACOS
 from diavlos.mount.directories import DirectoryState, MountDirectories
 from diavlos.mount.models import (
     MountHealth,
@@ -202,6 +203,7 @@ class MountManager:
                     )
                 await self._mount_provider().check_capabilities()
                 if staged:
+                    await self._require_shared_kernel()
                     await self._require_new_handle_directory()
 
                 if staged:
@@ -983,6 +985,19 @@ class MountManager:
             f"Diavlos stages under {self._handle_root()!r}"
         )
         raise MountConfigurationError(msg)
+
+    async def _require_shared_kernel(self) -> None:
+        """Reject staging mounts for a container that runs in the virtual machine of a Mac.
+
+        The container would see an empty directory, because the virtual machine doesn't see the
+        mounts of the Mac.
+
+        Raises:
+            MountSetupError: If the destination runs macOS.
+        """
+        if (await self.transport.run(f"if {IS_MACOS}; then echo macos; fi")).strip() == "macos":
+            msg = "A container on a macOS session host can't take SSHFS mounts"
+            raise MountSetupError(msg)
 
     async def _require_new_handle_directory(self) -> None:
         """Require that the session's handle directory doesn't exist yet.

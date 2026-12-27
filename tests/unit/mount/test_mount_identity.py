@@ -24,6 +24,8 @@ from diavlos.transport import LocalTransport
 from tests.processes import linux_commands
 from tests.unit.fakes import tmux_data
 
+pytestmark = linux_commands
+
 OURS = "diavlos-0123456789abcdef0123456789abcdef"
 NEWER = "diavlos-fedcba9876543210fedcba9876543210"
 
@@ -176,7 +178,6 @@ async def test_reconcile_drops_released_record(tmp_path: Path, table: MountTable
     assert _recorded(registry) == []
 
 
-@linux_commands
 async def test_release_unmounts_tagged_mount(tmp_path: Path, table: MountTable) -> None:
     """Releasing the mount with the recorded tag unmounts it."""
     target = tmp_path / "target"
@@ -192,7 +193,6 @@ async def test_release_unmounts_tagged_mount(tmp_path: Path, table: MountTable) 
     assert _recorded(registry)[0].state is ResourceState.RELEASED
 
 
-@linux_commands
 async def test_recovery_records_new_tag(tmp_path: Path, table: MountTable) -> None:
     """A recovered mount is recorded with a new tag before it is made."""
     target = tmp_path / "target"

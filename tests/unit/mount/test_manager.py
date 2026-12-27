@@ -58,8 +58,11 @@ class RecordingTransport(Transport):
         self.states_at_create: list[ResourceState] = []
         self.states_at_staging_create: list[list[ResourceState]] = []
         self.handle_states_at_staging_create: list[ResourceState | None] = []
+        self.macos = False
 
     async def run(self, command: str) -> str:
+        if command.startswith("if ") and "echo macos" in command:
+            return "macos\n" if self.macos else ""
         self.commands.append(command)
         # A directory in the session root is made only once the root is verified private.
         _, verified, command = command.rpartition(" && mkdir ")
@@ -396,6 +399,19 @@ async def test_prepare_rejects_occupied_mountpoint(tmp_path: Path, health: Mount
 
     assert transport.commands == []
     assert provider.unmounted == []
+
+
+async def test_container_on_macos(tmp_path: Path) -> None:
+    """Its virtual machine doesn't see the mount, so the container would find an empty directory."""
+    provider = RecordingProvider()
+    manager, transport, _ = make_manager(tmp_path, provider)
+    transport.macos = True
+
+    with pytest.raises(MountSetupError, match="macOS session host"):
+        await manager.prepare([MountSpec("/source", "/target")], staged=True)
+
+    assert provider.mounted == []
+    assert transport.created == []
 
 
 async def test_docker_paths(tmp_path: Path) -> None:
@@ -1383,13 +1399,13 @@ class SSHFSDestination(Transport):
 
     async def run(self, command: str) -> str:
         if "__DIAVLOS_MOUNT_PRESENT__" in command:
-            path = shlex.split(command.split("--mountpoint ", 1)[1])[0]
+            path = shlex.split(command.split("--mountpoint ", 1)[1])[0].removesuffix(";")
             return f"__DIAVLOS_MOUNT_PRESENT__\n{self.tags[path]}\n"
         if "__DIAVLOS_STAT_HEALTHY__" in command:
             return "__DIAVLOS_STAT_HEALTHY__\n"
         if "-u -- " in command:
-            arguments = shlex.split(command)
-            self.unmounted.append(arguments[arguments.index("--") + 1].removesuffix(";"))
+            path = shlex.split(command.split("-u -- ", 1)[1])[0]
+            self.unmounted.append(path.removesuffix(";"))
             return ""
         msg = f"unexpected command: {command}"
         raise AssertionError(msg)

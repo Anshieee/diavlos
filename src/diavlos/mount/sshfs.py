@@ -14,7 +14,12 @@ from diavlos.exceptions import (
     MountSetupError,
     TransportError,
 )
-from diavlos.macos_host import IS_MACOS
+from diavlos.macos_host import (
+    IS_MACOS,
+    mount_sources_command,
+    stop_mount_command,
+    timeout_fallback,
+)
 from diavlos.transport import Transport
 from diavlos.transport.ssh_transport import operand_host
 
@@ -30,12 +35,17 @@ class SSHFSProvider(MountProvider):
     A class variable names each program. If a program has an unusual path on the
     destination, override its variable.
 
+    A macOS destination needs only sshfs, from FUSE-T. The programs of macOS, which are the ones in
+    `macos_host` and `/sbin/umount`, take the place of `findmnt` and the unmount programs there.
+
     Attributes:
         executable: The sshfs program.
         timeout_executable: The program bounding the mounted-path health probe.
         findmnt_executable: The program querying the mount table.
         stat_executable: The program probing a mounted path.
         unmount_executables: The FUSE unmount programs, in order of preference.
+        macos_mount_timeout_seconds: The number of seconds in which sshfs must connect on macOS. The
+            sshfs of FUSE-T doesn't exit if it can't connect.
         busy_timeout_seconds: The number of seconds to keep trying to unmount a mount that is in
             use.
     """
@@ -45,6 +55,7 @@ class SSHFSProvider(MountProvider):
     findmnt_executable: ClassVar[str] = "findmnt"
     stat_executable: ClassVar[str] = "stat"
     unmount_executables: ClassVar[tuple[str, ...]] = ("fusermount3", "fusermount")
+    macos_mount_timeout_seconds: ClassVar[int] = 30
     busy_timeout_seconds: ClassVar[float] = 3.0
 
     _BUSY_POLL_SECONDS: ClassVar[float] = 0.1
@@ -106,8 +117,7 @@ class SSHFSProvider(MountProvider):
         """Verify required destination commands and select an unmount utility.
 
         Raises:
-            MountSetupError: If the destination runs macOS, a command is missing, or capability
-                inspection fails.
+            MountSetupError: If a command is missing, or capability inspection fails.
         """
         try:
             output = await self._transport.run(self._capability_command())
@@ -115,18 +125,19 @@ class SSHFSProvider(MountProvider):
             msg = "Could not inspect SSHFS mount capabilities"
             raise MountSetupError(msg) from exc
 
-        if self._MACOS_SENTINEL in output.splitlines():
-            msg = "SSHFS mounts are not supported on a macOS session host"
-            raise MountSetupError(msg)
+        on_macos = self._MACOS_SENTINEL in output.splitlines()
         available = {
             line.removeprefix(self._CAPABILITY_SENTINEL)
             for line in output.splitlines()
             if line.startswith(self._CAPABILITY_SENTINEL)
         }
-        missing = [command for command in self._required_commands() if command not in available]
+        required = (self.executable,) if on_macos else self._required_commands()
+        missing = [command for command in required if command not in available]
         if missing:
             msg = f"Destination is missing required SSHFS capability: {', '.join(missing)}"
             raise MountSetupError(msg)
+        if on_macos:
+            return
 
         self._unmount_command = next(
             (command for command in self.unmount_executables if command in available),
@@ -257,7 +268,7 @@ class SSHFSProvider(MountProvider):
             try:
                 await self._transport.run(command)
             except TransportError as exc:
-                if "resource busy" not in str(exc) or time.monotonic() >= deadline:
+                if "resource busy" not in str(exc).lower() or time.monotonic() >= deadline:
                     msg = f"Could not unmount {mount_path!r}"
                     raise MountCleanupError(msg, []) from exc
                 await asyncio.sleep(self._BUSY_POLL_SECONDS)
@@ -324,7 +335,10 @@ class SSHFSProvider(MountProvider):
         )
         healthy = shlex.quote(f"{self._STAT_HEALTHY_SENTINEL}\\n")
         stale = shlex.quote(f"{self._STAT_STALE_SENTINEL}\\n")
-        return f"if {command} >/dev/null 2>&1; then printf {healthy}; else printf {stale}; fi"
+        return (
+            f"{timeout_fallback(self.timeout_executable)}"
+            f"if {command} >/dev/null 2>&1; then printf {healthy}; else printf {stale}; fi"
+        )
 
     def _mount_command(self, mount: ResolvedMount) -> str:
         """Render an SSHFS command with noninteractive, strict host-key checking.
@@ -378,8 +392,22 @@ class SSHFSProvider(MountProvider):
         for option in self._validated_sshfs_options(config):
             arguments.extend(("-o", option))
         source = f"{operand_host(config.source_host)}:{mount.spec.source_path}"
-        arguments.extend((source, mount.host_path))
-        return shlex.join(arguments)
+        operands = [source, mount.host_path]
+        # FUSE-T names the mount by its volume name, and ignores `fsname`.
+        on_macos = shlex.join(
+            [
+                self.timeout_executable,
+                str(self.macos_mount_timeout_seconds),
+                *arguments,
+                "-o",
+                f"volname={mount.tag}",
+                *operands,
+            ]
+        )
+        return (
+            f"if {IS_MACOS}; then {timeout_fallback(self.timeout_executable)}{on_macos}; "
+            f"else {shlex.join([*arguments, *operands])}; fi"
+        )
 
     @staticmethod
     def _stop_command(tag: str) -> str:
@@ -400,6 +428,7 @@ class SSHFSProvider(MountProvider):
         pattern = shlex.quote(f"fsname=[{tag[0]}]{tag[1:]}")
         failure = shlex.quote(f"diavlos: a process still tries to make the mount named {tag}")
         return (
+            f"if {IS_MACOS}; then {stop_mount_command(tag)}; exit; fi; "
             "stop_polls=0; while :; do "
             'case "$stop_polls" in 0|10) stop_signal=TERM;; [23]?) stop_signal=KILL;; '
             "40) break;; *) stop_signal=0;; esac; stop_left=0; "
@@ -442,6 +471,10 @@ class SSHFSProvider(MountProvider):
                 available = shlex.join(["command", "-v", command])
                 primary = shlex.join([command, "-u", "--", mount_path])
                 unmount = f"if {available} >/dev/null 2>&1; then {primary}; else {unmount}; fi"
+        unmount = (
+            f"if {IS_MACOS}; then {shlex.join(['/sbin/umount', '--', mount_path])}; "
+            f"else {unmount}; fi"
+        )
         message = shlex.quote(
             f"diavlos: {mount_path} does not hold the mount named {tag}: it is unmounted, "
             "holds another mount, or could not be inspected"
@@ -458,11 +491,12 @@ class SSHFSProvider(MountProvider):
             mount_path: The destination path to query.
 
         Returns:
-            A findmnt command that exits 1 if nothing is mounted at the path.
+            A shell command that exits 1 if nothing is mounted at the path.
         """
-        return shlex.join(
+        findmnt = shlex.join(
             [self.findmnt_executable, "-rn", "-o", "SOURCE", "--mountpoint", mount_path]
         )
+        return f"if {IS_MACOS}; then {mount_sources_command(mount_path)}; else {findmnt}; fi"
 
     def _validated_sshfs_options(self, config: SSHFSConfig) -> tuple[str, ...]:
         """Return the configured options after checking that the provider supports each one.

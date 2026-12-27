@@ -14,7 +14,7 @@ import docker
 import pytest
 
 from diavlos.exceptions import DiavlosError, MountConfigurationError
-from diavlos.mount import MountSpec, ResolvedMount, SSHFSConfig
+from diavlos.mount import MountHealth, MountSpec, ResolvedMount, SSHFSConfig
 from diavlos.mount.sshfs import SSHFSProvider
 from diavlos.transport import Transport
 
@@ -267,9 +267,7 @@ async def unmount(
     """Unmount a path through the provider, which handles the fusermount fallback."""
     if tag is None:
         sources = (
-            await transport.run(
-                f"findmnt -rn -o SOURCE --mountpoint {shlex.quote(mount_path)} || true"
-            )
+            await transport.run(f"{SSHFSProvider(transport)._source_query(mount_path)} || true")
         ).splitlines()
         if not sources:
             return
@@ -279,12 +277,7 @@ async def unmount(
 
 async def mount_is_present(transport: Transport, mount_path: str) -> bool:
     """Return whether the destination still lists a mount at a path."""
-    provider_output = (
-        await transport.run(
-            f'findmnt -rn --mountpoint {shlex.quote(mount_path)} >/dev/null 2>&1; printf "%s" "$?"'
-        )
-    ).strip()
-    return provider_output == "0"
+    return await SSHFSProvider(transport).health(mount_path) is not MountHealth.ABSENT
 
 
 def http_server(port: int) -> str:
