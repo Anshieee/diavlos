@@ -2,7 +2,8 @@
 
 # Diavlos
 
-[![quality](https://github.com/ipapadop/diavlos/actions/workflows/quality.yml/badge.svg)](https://github.com/ipapadop/diavlos/actions/workflows/quality.yml)
+[![linux](https://github.com/ipapadop/diavlos/actions/workflows/linux.yml/badge.svg)](https://github.com/ipapadop/diavlos/actions/workflows/linux.yml)
+[![macos](https://github.com/ipapadop/diavlos/actions/workflows/macos.yml/badge.svg)](https://github.com/ipapadop/diavlos/actions/workflows/macos.yml)
 [![PyPI](https://img.shields.io/pypi/v/diavlos)](https://pypi.org/project/diavlos/)
 [![Python versions](https://img.shields.io/pypi/pyversions/diavlos)](https://pypi.org/project/diavlos/)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue)][license]

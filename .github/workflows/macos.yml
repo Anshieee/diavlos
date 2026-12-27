@@ -1,0 +1,138 @@
+# SPDX-License-Identifier: Apache-2.0
+name: macos
+
+on:
+  workflow_dispatch:
+  pull_request:
+  # Not for other branches, because their pull requests already run these tests.
+  push:
+    branches: [main]
+  # The release workflow runs the unit tests before it publishes.
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A literal name, because in a called workflow `github.workflow` names the caller.
+  group: macos-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  unit:
+    name: macos-python-${{ matrix.python-version }}
+    runs-on: macos-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.14"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.9"
+          enable-cache: true
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install locked dependencies
+        run: uv sync --locked
+      - name: Run unit tests
+        run: uv run pytest -q
+
+  integration:
+    name: macos-integration
+    if: github.event_name != 'release'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.9"
+          enable-cache: true
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install locked dependencies
+        run: uv sync --locked
+      - name: Install session executables
+        run: brew install tmux dtach
+      # The runner is its own SSH host. It is discarded after the job, and so is the key.
+      - name: Prepare SSH to this runner
+        run: |
+          sudo launchctl load -w /System/Library/LaunchDaemons/ssh.plist
+          install -d -m 700 ~/.ssh
+          ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519
+          cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys
+          chmod 600 ~/.ssh/authorized_keys
+          chmod go-w ~
+          ssh-keyscan localhost >> ~/.ssh/known_hosts
+          ssh -o BatchMode=yes -o ConnectTimeout=10 localhost true
+      # The runner has no Docker daemon, and SSHFS mounts onto macOS are not supported.
+      - name: Run the integration tests
+        shell: bash # Sets pipefail, so that a failed test fails the step.
+        env:
+          DIAVLOS_TEST_SSH_HOST: localhost
+        run: |
+          eval "$(ssh-agent)" # A test forwards the agent.
+          ssh-add -q ~/.ssh/id_ed25519
+          uv run pytest --run-integration -m "integration and not docker and not sshfs" -rs | tee "$RUNNER_TEMP/tests.log"
+          # A test skips itself when something it needs is missing, and here nothing may be.
+          ! grep '^SKIPPED' "$RUNNER_TEMP/tests.log"
+
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - run: brew install tmux dtach
+      - run: |
+          cat > "$RUNNER_TEMP/probe.py" <<'EOF'
+          import os, pty, subprocess, time, signal
+          def sh(c):
+              r = subprocess.run(c, shell=True, capture_output=True, text=True)
+              print("$", c, "->", r.returncode); print((r.stdout + r.stderr)[:2500], flush=True)
+          for t in "timeout gtimeout pgrep pkill setsid findmnt base64 stat perl python3 ps lsof tmux dtach sshfs docker nc ss find".split():
+              sh("command -v " + t)
+          sh("sw_vers; uname -m; sysctl hw.model kern.bootsessionuuid kern.boottime kern.hv_support")
+          sh("pgrep -s 1"); sh("man pgrep | col -b | head -90"); sh("ps -L")
+          sh("sh --version; ssh -V; echo $TMPDIR; ls -ld /tmp; id")
+          pid, fd = pty.fork()
+          if pid == 0:
+              os.execv("/bin/bash", ["bash", "--norc", "-i"])
+          os.write(fd, b"nohup sleep 9001 >/dev/null 2>&1 &\n"); time.sleep(1)
+          sleep = int(subprocess.run("pgrep -f '[s]leep 9001'", shell=True, capture_output=True, text=True).stdout)
+          def look(what):
+              print("==", what)
+              sh(f"ps -o pid,ppid,pgid,sess,tty,tdev,stat,lstart,etime,uid,command -p {pid},{sleep}")
+              for p in (pid, sleep):
+                  try: print("getsid", p, os.getsid(p))
+                  except OSError as e: print("getsid", p, e)
+              sh(f"/usr/bin/perl -e 'print syscall(310, {sleep}), qq(\\n)'")
+              tty = subprocess.run(f"ps -o tty= -p {sleep}", shell=True, capture_output=True, text=True).stdout.strip()
+              sh(f"pgrep -t {tty}; pgrep -g {pid}")
+          look("leader alive")
+          os.kill(pid, signal.SIGKILL); os.waitpid(pid, 0); time.sleep(1)
+          look("leader dead")
+          os.close(fd); time.sleep(1)
+          look("master closed")
+          os.kill(sleep, 9)
+          sh("/usr/bin/perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e 'print clock_gettime(CLOCK_MONOTONIC)'")
+          sh("sh -c 'kill -s TERM -- -99999'")
+          EOF
+          python3 "$RUNNER_TEMP/probe.py"
+      - if: always()
+        run: |
+          brew install colima docker
+          colima start --cpu 2 --memory 4
+          docker version
+          docker run --rm alpine:3.20 uname -a
