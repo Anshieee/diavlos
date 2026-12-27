@@ -8,6 +8,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- macOS, for the caller and for the session host: tmux and dtach sessions, jobs, SSH, and forwards.
+  Docker on macOS is untested. An SSHFS mount onto a macOS host raises `MountSetupError`. See
+  [Requirements](docs/requirements.md#supported-platforms).
+
 ## [0.1.0] - 2026-12-26
 
 Initial public version.

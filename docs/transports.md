@@ -110,9 +110,10 @@ master uses the connection of that master.
 `close()` cannot find a master if a `Match` block in your ssh_config sets the host name, port,
 user, or jump host by remote command or session type. That master ends after its 60 seconds.
 
-Control sockets are in a directory that only the user can access. It is under `XDG_RUNTIME_DIR`,
-or under the system temporary directory if that variable is unset or not an absolute path. If no
-such private directory is available, the transport turns multiplexing off.
+Control sockets are in a directory that only the user can access. It is under `XDG_RUNTIME_DIR`, or
+under the system temporary directory if that variable is unset or not an absolute path. On macOS it
+is then under `/tmp`, because the temporary directory of a user has too long a path for a socket. If
+no such private directory is available, the transport turns multiplexing off.
 
 To opt out, pass `SSHTransport(host, multiplex=False)`. Commands and transfers then also ignore a
 `ControlMaster` and `ControlPath` that your ssh_config sets. Interactive attaches ignore them only

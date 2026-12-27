@@ -283,7 +283,7 @@ concurrency](architecture.md#locking-and-concurrency).
 - `terminate()` stops the `tail` process. The shell then exits after the command that it runs. The
   example does not kill a command that continues to run.
 - The example needs `sh`, `tail`, `mkfifo`, `pgrep`, `timeout`, and Linux `/proc` on the session
-  host.
+  host. It does not run on a macOS session host, although the built-in tmux and dtach sessions do.
 
 ## Related pages
 

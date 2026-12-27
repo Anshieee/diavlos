@@ -34,7 +34,7 @@ connection works.
 
 The **session host** needs:
 
-- Linux, with FUSE available to the session user.
+- Linux, with FUSE available to the session user. On macOS, a mount fails with `MountSetupError`.
 - `sshfs`, `timeout`, `findmnt`, `stat`, and `fusermount3` or `fusermount` on `PATH`.
 - Permission to mount, and write access to the target directories.
 - An SSH key for the caller, and a `known_hosts` entry for the caller. See

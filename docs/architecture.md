@@ -209,6 +209,21 @@ values:
 
 See [Ending a session](sessions.md#ending-a-session).
 
+### macOS hosts
+
+Diavlos identifies a process by the ID of the boot, its start time, and its POSIX session. Linux
+gives these in `/proc`. On macOS, no program prints the session, or a precise start time. The programs
+in `macos_host.py` therefore make the system calls with the Perl that macOS includes. These rules
+apply:
+
+- The commands test for `/proc` first, so the commands for Linux are the same on every Linux host.
+- The programs refuse to run on a host that is not macOS, because the numbers of its system calls
+  differ.
+- A program that cannot identify a process fails. Diavlos then reports an error and does not signal
+  the process, and does not call it gone.
+- A recorded start time is in the unit of its host. Compare it only with another start time from the
+  same boot of the same host.
+
 ### Runtime ownership
 
 - **tmux**: When Diavlos creates a tmux session, it tags the session with its handle in the user
@@ -453,6 +468,7 @@ or of the lock.
 | `concurrency.py` | `map_bounded`, `call_in_thread`, `settled`, `was_abandoned`, and `within`. See [the notes below](#the-concurrency-helpers). |
 | `container_options.py` | `ContainerOptions`: typed container settings of a Docker session. Its `extra` Docker SDK arguments override them, except the arguments that Diavlos sets to own the container. Does not import the SDK; `runtime/docker.py` converts it. |
 | `exceptions.py` | The exception hierarchy of the package. |
+| `macos_host.py` | Perl programs that stand in for `/proc` and `timeout` on a macOS session host. See [macOS hosts](#macos-hosts). |
 | `manifest.py` | JSON manifest loading and `SyncMapping` path resolution. |
 | `private_directory.py` | Creates a private directory under a fixed `/tmp` root on the session host. Refuses a root that another user could control. Used for the session root and everything made in it. |
 | `session_root.py` | `SessionRoot`: the private root of a session, its record field, and the names of the subdirectories that each backend keeps in it. |
@@ -564,6 +580,7 @@ See [Command line](cli.md).
 | `integration/` | Opt-in tests against real tmux, dtach, Docker, SSH, and SSHFS. See [Integration testing](integration-testing.md). |
 | `release/` | Contract tests for distribution metadata and workflows. |
 | `test_examples.py` | Runs the interactive example and the forward example against fake sessions. `integration/test_examples.py` runs all examples except the forward example and the custom backend on real sessions. |
+| `processes.py` | Finds and ends POSIX sessions on Linux and macOS, and marks the tests of Linux commands. |
 | `waiting.py` | Waits for a condition or a job status, for the unit and integration tests. |
 
 ### Examples: `examples/`

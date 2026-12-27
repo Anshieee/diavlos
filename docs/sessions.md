@@ -535,7 +535,8 @@ There are two exceptions:
 - After `kill_children=False`, a retry by handle leaves the processes running too.
 
 If the processes cannot be killed, every retry fails. This occurs, for example, if the host has no
-`pkill` or no Linux `/proc`. To give up the processes, do one of these:
+`pkill` or no [process information](requirements.md#process-information). To give up the processes,
+do one of these:
 
 - Pass `kill_children=False` to `terminate_session()` or `cleanup_session()`.
 - Pass `--keep-children` to [`diavlos-cli terminate`](cli.md#commands).
