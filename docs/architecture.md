@@ -223,6 +223,9 @@ apply:
   the process, and does not call it gone.
 - A recorded start time is in the unit of its host. Compare it only with another start time from the
   same boot of the same host.
+- On macOS, the start of a job comes from the clock of the day, which every user can read but which
+  can be set. It shows only whether two processes are the same one. The start of a session comes from
+  a clock that is never set, so it also shows which of two processes is older. Never compare the two.
 
 ### Runtime ownership
 

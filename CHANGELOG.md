@@ -11,8 +11,8 @@ All notable changes to this project are documented in this file. The format is b
 ### Added
 
 - macOS, for the caller and for the session host: tmux and dtach sessions, jobs, SSH, forwards, and
-  SSHFS mounts with FUSE-T, which need `allow_other`. Docker on macOS has limits and is not in the regular tests. See
-  [Requirements](docs/requirements.md#supported-platforms).
+  SSHFS mounts with FUSE-T, which need `allow_other`. Docker on macOS has limits and is not in the
+  regular tests. See [Requirements](docs/requirements.md#supported-platforms).
 
 ## [0.1.0] - 2026-12-26
 

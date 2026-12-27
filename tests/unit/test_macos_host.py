@@ -206,6 +206,9 @@ def test_mount_sources(tmp_path: Path) -> None:
         )
 
     (tmp_path / "link").symlink_to("/")
+    (tmp_path / "loop").symlink_to("loop")
+    assert sources("/DEV").stdout == "devfs\n"  # the volume ignores case
+    assert sources(f"{tmp_path}/loop/child").returncode == 2
     assert sources("/").stdout.startswith("/dev/disk")
     assert sources("/dev").stdout == "devfs\n"
     assert sources(f"{tmp_path}/link/dev").stdout == "devfs\n"

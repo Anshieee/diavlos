@@ -45,6 +45,10 @@ another process that has the same ID. It reads them from `/proc` on Linux, and w
 on macOS. On a host that offers neither, the command of a job does not run, and Diavlos reports an
 error instead of killing the processes that a session leaves.
 
+On macOS, only root can read the start of another user's process by the clock that never changes. If
+only such processes are left of a session, as from `sudo`, a retry of its cleanup fails until they
+end.
+
 ### macOS session hosts
 
 macOS includes every program that the table names, except these:
@@ -63,9 +67,9 @@ Diavlos does not find `tmux` or `dtach`, do one of these on the session host or 
 ### Docker on macOS
 
 Docker on macOS runs containers in a Linux virtual machine. The regular tests do not cover it,
-because the arm64 runners of GitHub cannot start one. The Docker integration tests that need no SSHFS
-ran once, with Python 3.12 and Colima on macOS 15 (Intel): 24 passed, and one that does not apply to
-macOS was skipped.
+because the arm64 runners of GitHub cannot start one. The Docker integration tests that need no
+SSHFS ran once, with Python 3.12 and Colima on macOS 15 (Intel): 24 passed, and one that does not
+apply to macOS was skipped.
 
 These limits apply:
 
@@ -75,8 +79,9 @@ These limits apply:
 - A Docker session cannot have SSHFS mounts, because the virtual machine does not see the mounts of
   the Mac. Diavlos raises `SessionSetupError`.
 
-A reverse forward listens on the loopback of the Mac, and `remote_host` is `host.docker.internal`. See
-[Reverse forwards of a remote Docker session](forwards.md#reverse-forwards-of-a-remote-docker-session).
+A reverse forward listens on the loopback of the Mac, and `remote_host` is `host.docker.internal`.
+See [Reverse forwards of a remote Docker
+session](forwards.md#reverse-forwards-of-a-remote-docker-session).
 
 ### Remote Docker hosts
 

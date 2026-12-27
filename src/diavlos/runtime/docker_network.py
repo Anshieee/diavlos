@@ -175,10 +175,12 @@ class ContainerNetwork:
         Raises:
             ForwardSetupError: If the Docker host is a Mac without a route to the address.
         """
-        route = f"/sbin/route -n get {shlex.quote(address)} 2>/dev/null"
-        if await self._ask_host(
-            f"if {IS_MACOS} && {route} | grep 'destination: default'; then echo yes; fi"
-        ):
+        # A VPN can replace the default route by one for each half of the addresses.
+        route = (
+            f"/sbin/route -n get {shlex.quote(address)} 2>/dev/null | grep 'destination: ' "
+            r"| grep -qvE ' (default|0\.0\.0\.0|128\.0\.0\.0)$'"
+        )
+        if await self._ask_host(f"if {IS_MACOS} && ! {route}; then echo yes; fi"):
             msg = (
                 "The Docker host is a Mac that has no route to its containers, so a forward can't "
                 "be added to a running one; declare it when the session is created"

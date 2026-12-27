@@ -147,8 +147,8 @@ would carry them.
 A container has a loopback of its own, so a reverse forward of a remote Docker session listens on
 the gateway of the container. `remote_host` names that address.
 
-On a Docker host that runs macOS, containers run in a virtual machine, and sshd cannot listen on their
-gateway. The reverse forward listens on the loopback of the Mac, and `remote_host` is
+On a Docker host that runs macOS, containers run in a virtual machine, and sshd cannot listen on
+their gateway. The reverse forward listens on the loopback of the Mac, and `remote_host` is
 `host.docker.internal`, the name by which a container reaches it. The configuration below is needed
 only on Linux. On macOS, the default configuration of sshd works, and Diavlos refuses a listener on
 every interface, as `GatewayPorts yes` makes.
@@ -170,8 +170,9 @@ success:
 | `yes` | every interface | The whole network of the Docker host could reach the port of the caller. |
 | `clientspecified` | the gateway | The container can reach the port. |
 
-Diavlos therefore checks the listeners of the Docker host, with `ss` on Linux and `netstat` on macOS. It fails a reverse forward that
-listens anywhere but the gateway, or the loopback of a Mac, with a message that names the setting it needs.
+Diavlos therefore checks the listeners of the Docker host, with `ss` on Linux and `netstat` on
+macOS. It fails a reverse forward that listens anywhere but the gateway, or the loopback of a Mac,
+with a message that names the setting it needs.
 
 ## Related pages
 

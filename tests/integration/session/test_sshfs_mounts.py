@@ -277,6 +277,37 @@ async def test_failed_mount_leaves_nothing(
     assert diavlos.list_sessions(include_incomplete=True) == []
 
 
+async def test_existing_target_is_kept(
+    request: pytest.FixtureRequest,
+    local_tmux_transport: object,
+    sshfs_environment: SSHFSEnvironment,
+    diavlos: Diavlos,
+    mounted_source: tuple[str, str],
+) -> None:
+    """The volume of a Mac ignores case, and its mount table has the name of the directory."""
+    token = uuid.uuid4().hex
+    directory = Path(_target(token))
+    target = str(directory)
+    if sys.platform == "darwin":
+        target = str(directory.with_name(directory.name.upper()))
+    directory.mkdir()
+    _cleanup(request, diavlos, sshfs_environment, target)
+    name, contents = mounted_source
+
+    session = await diavlos.create_session(
+        SessionType.TMUX,
+        session_name=f"diavlos-{token}",
+        workspace="/tmp",
+        mounts=[MountSpec(sshfs_environment.source_path, target)],
+        mount_config=sshfs_environment.config,
+    )
+
+    assert (directory / name).read_text() == contents
+    await session.reconcile_mounts()
+    await session.terminate()
+    assert list(directory.iterdir()) == []
+
+
 async def test_staged_mount_point(
     request: pytest.FixtureRequest,
     local_tmux_transport: object,

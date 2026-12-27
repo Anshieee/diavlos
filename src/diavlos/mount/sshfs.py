@@ -423,8 +423,12 @@ class SSHFSProvider(MountProvider):
                 *operands,
             ]
         )
+        # A mount that can't be found again couldn't be released, so it is reported now.
+        failure = shlex.quote(f"diavlos: the mount named {mount.tag} isn't at {mount.host_path}")
         return (
-            f"if {IS_MACOS}; then {timeout_fallback(self.timeout_executable)}{on_macos}; "
+            f"if {IS_MACOS}; then {timeout_fallback(self.timeout_executable)}{on_macos} && "
+            f'if [ "$({self._source_query(mount.host_path)})" != {shlex.quote(mount.tag)} ]; '
+            f"then printf '%s\\n' {failure} >&2; exit 1; fi; "
             f"else {shlex.join([*arguments, *operands])}; fi"
         )
 

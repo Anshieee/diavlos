@@ -201,9 +201,10 @@ class MountManager:
                         ResourceState.PLANNED,
                         directory_created=False,
                     )
-                await self._mount_provider().check_capabilities()
                 if staged:
                     await self._require_shared_kernel()
+                await self._mount_provider().check_capabilities()
+                if staged:
                     await self._require_new_handle_directory()
 
                 if staged:

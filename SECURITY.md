@@ -137,11 +137,11 @@ See [Mount identity](docs/sshfs-mounts.md#mount-identity).
 
 #### Every user of a Mac can read an SSHFS mount there
 
-FUSE-T serves a mount on macOS over NFS on the loopback and does not check the user. Every local user
-of the Mac can read the files of the caller through the mount, and write to them if it is read-write.
-This includes files that only their owner can read. Diavlos refuses such a mount unless the
-configuration accepts it with `allow_other`. See
-[macOS session hosts](docs/sshfs-mounts.md#macos-session-hosts).
+FUSE-T serves a mount on macOS over NFS on the loopback and does not check the user. Every local
+user of the Mac can read the files of the caller through the mount, and write to them if it is
+read-write. This includes files that only their owner can read. Diavlos refuses such a mount unless
+the configuration accepts it with `allow_other`. See [macOS session
+hosts](docs/sshfs-mounts.md#macos-session-hosts).
 
 #### An interactive attach applies the caller's ssh_config
 

@@ -141,22 +141,35 @@ print STDERR "diavlos: child processes in sessions @ids survived SIGKILL\n"; exi
 """
 
 # 347 is getfsstat64, where flag 2 means that no file system is asked, so one that hangs can't block
-# it. A record has 2168 bytes, with the mount point at byte 88 and the source at byte 1112.
+# it. A record has 2168 bytes, with the mount point at byte 88 and the source at byte 1112. The
+# table has the name that the volume gives the mount point, which can differ from the given one in
+# case and in Unicode form. 11 is _PC_CASE_SENSITIVE.
 _MOUNT_SOURCES = r"""
-use strict; use warnings; use Cwd (); use File::Basename;
+use strict; use warnings; use File::Basename; use POSIX (); use Unicode::Normalize;
+sub fail { print STDERR "diavlos: @_\n"; exit 2 }  # 1 is for a path without a mount
+$^O eq "darwin" or fail("this host is not macOS");
 my $size = 2168; my $path = shift;
-# The mount point itself isn't resolved, because its file system can hang.
-if ($path ne "/") {
-  my $parent = Cwd::realpath(dirname($path)); exit 1 if !defined $parent;
-  $path = ($parent eq "/" ? "" : $parent) . "/" . basename($path);
+# The mount point itself isn't looked at, because its file system can hang.
+my @parent = stat(dirname($path));
+exit 1 if !@parent && ($!{ENOENT} || $!{ENOTDIR});
+@parent or fail("can't inspect the parent of $path: $!");
+my $exact = POSIX::pathconf(dirname($path), 11);
+sub name {
+  my $name = basename($_[0]); utf8::decode($name);
+  return NFD($exact ? $name : CORE::fc(NFD($name)));
 }
-my $count = syscall(347, 0, 0, 2); $count > 0 or die "diavlos: macOS did not list its mounts\n";
+my $count = syscall(347, 0, 0, 2); $count > 0 or fail("macOS did not list its mounts");
 my $table = "\0" x ($size * ($count + 16));
 $count = syscall(347, $table, length($table), 2);
-$count > 0 or die "diavlos: macOS did not list its mounts\n";
-my @sources = map { $_->[1] } grep { $_->[0] eq $path }
-  map { [unpack("x88 Z1024 Z1024", substr($table, $_ * $size, $size))] } 0 .. $count - 1;
-s{^fuse-t:/}{} for @sources;
+$count > 0 or fail("macOS did not list its mounts");
+my @sources;
+for my $index (0 .. $count - 1) {
+  my ($point, $source) = unpack("x88 Z1024 Z1024", substr($table, $index * $size, $size));
+  next if name($point) ne name($path);
+  my @other = stat(dirname($point)) or next;
+  next if "@other[0, 1]" ne "@parent[0, 1]";
+  $source =~ s{^fuse-t:/}{}; push @sources, $source;
+}
 print "$_\n" for @sources; exit(@sources ? 0 : 1);
 """
 
@@ -300,7 +313,8 @@ def mount_sources_command(path: str) -> str:
         path: The path.
 
     Returns:
-        The shell command, which exits with 1 if nothing is mounted at the path.
+        The shell command, which exits with 1 if nothing is mounted at the path, and with 2 if that
+        can't be told.
     """
     return _perl(_MOUNT_SOURCES, shlex.quote(path))
 

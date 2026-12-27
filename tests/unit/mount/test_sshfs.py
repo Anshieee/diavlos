@@ -210,7 +210,7 @@ async def test_mount_on_macos() -> None:
 
     command = transport.run.call_args.args[0]
     assert "; timeout 30 sshfs -o BatchMode=yes " in command
-    assert f" -o volname={TAG} alice@caller:/source /target; else sshfs " in command
+    assert f" -o volname={TAG} alice@caller:/source /target && if [ " in command
 
 
 async def test_unmount_retries_while_busy_on_macos() -> None:
