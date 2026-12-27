@@ -153,7 +153,7 @@ my $size = 2168; my $path = shift;
 my @parent = stat(dirname($path));
 exit 1 if !@parent && ($!{ENOENT} || $!{ENOTDIR});
 @parent or fail("can't inspect the parent of $path: $!");
-my $exact = POSIX::pathconf(dirname($path), 11);
+my $exact = (POSIX::pathconf(dirname($path), 11) // 0) == 1;  # Perl returns 0 as "0 but true"
 sub name {
   my $name = basename($_[0]); utf8::decode($name);
   return NFD($exact ? $name : CORE::fc(NFD($name)));
