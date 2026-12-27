@@ -177,8 +177,9 @@ async def test_cancel_ends_what_timeout_runs(
     """`timeout` moves to a process group of its own."""
     _, session = await _create(request, backend, transport_fixture, tmp_path)
     beat = "/tmp/beat" if backend == "docker" else str(tmp_path / "beat")
+    own_group = "timeout 60" if backend == "docker" else processes.OWN_GROUP
     job = await session.start_job(
-        f"{processes.OWN_GROUP} sh -c 'while :; do echo x >>{beat}; sleep 0.1; done'"
+        f"{own_group} sh -c 'while :; do echo x >>{beat}; sleep 0.1; done'"
     )
 
     async def beats() -> int:

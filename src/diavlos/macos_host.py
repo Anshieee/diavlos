@@ -47,7 +47,7 @@ sub processes {
 sub stat_line {
   my ($pid, $found) = @_; my ($start, $sid) = (start($pid), sid($pid));
   return undef if !$found || !defined $start || $sid <= 0;
-  return "$pid (job) S $found->[1] $found->[2] $sid " . "0 " x 15 . "$start\n";
+  return "$pid (job) S $found->[1] $found->[2] $sid $found->[4] " . "0 " x 14 . "$start\n";
 }
 """
 """Perl functions that read the processes of the host. `processes` returns their ID, parent, group,
@@ -69,10 +69,10 @@ close(STDOUT) or exit 1;  # as on a full disk
 """
 
 _MATCH = r"""
-my $pid = shift; print boot(), " ";
+my ($pid, $uid) = @ARGV; print boot(), " ";
 for (1 .. 5) {  # again if the process ends between two looks
   my ($found) = processes("-p", $pid);
-  if ($found && $found->[4] != $>) {  # another user's, so the recorded one has ended
+  if ($found && $found->[4] ne $uid) {  # another user's, so the recorded one has ended
     print "$pid (other) S ", "0 " x 19, "\n"; exit 0;
   }
   exit 0 if $found ? $found->[3] =~ /^Z/ : !kill(0, $pid) && $!{ESRCH};
@@ -170,7 +170,8 @@ def record_process_command(pid: str) -> str:
     """Render printing a process and the boot of the host, in the format of Linux.
 
     The first line has the fields of `/proc/<pid>/stat` that `job_files` reads, with zeros for the
-    others. The second line is the ID of the boot.
+    others, except that the user of the process is in the place of the terminal. The second line is
+    the ID of the boot.
 
     Args:
         pid: Shell text for the process ID.
@@ -181,18 +182,19 @@ def record_process_command(pid: str) -> str:
     return _perl(_PROCESSES + _RECORD, pid)
 
 
-def match_process_command(pid: str) -> str:
+def match_process_command(pid: str, uid: str) -> str:
     """Render printing the boot of the host, a space, and a process as `record_process_command`.
 
     Args:
         pid: Shell text for the process ID.
+        uid: Shell text for the user that `record_process_command` printed.
 
     Returns:
-        The shell command. It prints only the boot and the space if the process has ended, a line
-        with zeros if the ID now belongs to another user, and fails if a process
-        that still runs can't be identified.
+        The shell command. It prints only the boot and the space if the process has ended, and zeros
+        for the process if its ID now belongs to another user. It fails if a process that still runs
+        can't be identified, as one of another user than this one.
     """
-    return _perl(_PROCESSES + _MATCH, pid)
+    return _perl(_PROCESSES + _MATCH, pid, uid)
 
 
 def process_table_command(group: str, session: str) -> str:

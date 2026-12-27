@@ -12,7 +12,7 @@ Diavlos requires Python 3.11 or newer. The caller and the session host can each 
 | Feature | Linux | macOS |
 |---|---|---|
 | tmux and dtach sessions, jobs, SSH, and forwards | Yes | Yes |
-| Docker sessions | Yes | Untested |
+| Docker sessions | Yes | Not in the regular tests. See [Docker on macOS](#docker-on-macos) |
 | SSHFS mounts, by session host | Yes | No. Diavlos raises `MountSetupError` |
 
 Windows is not supported, because the transports and sessions run POSIX tools such as `ssh`, `tmux`,
@@ -40,9 +40,11 @@ describes.
 ### Process information
 
 Diavlos identifies a process by its start time and its POSIX session, so that it never signals
-another process that has the same ID. It reads them from `/proc` on Linux, and with
-`/usr/bin/perl` on macOS. On a host that offers neither, the command of a job does not run, and
-Diavlos reports an error instead of killing the processes that a session leaves.
+another process that has the same ID. It reads them from `/proc` on Linux, and with `/usr/bin/perl`
+on macOS. On macOS, only root can read the start time of another user's process. The status of a job
+that a `sudo` shell started therefore raises an error there until the job ends. On a host that
+offers neither, the command of a job does not run, and Diavlos reports an error instead of killing
+the processes that a session leaves.
 
 ### macOS session hosts
 
@@ -50,13 +52,24 @@ macOS includes every program that the table names, except these:
 
 - `tmux` and `dtach`. Install them, for example with Homebrew.
 - `timeout`. Diavlos uses `/usr/bin/perl` in its place, unless you set `timeout_executable`.
-- `ss`, so reverse forwards into Docker sessions are not available.
+- `ss`. See [Docker on macOS](#docker-on-macos).
 
 A command over SSH does not read the login profile, which is where Homebrew extends `PATH`. If
 Diavlos does not find `tmux` or `dtach`, do one of these on the session host or in your program:
 
 - Extend `PATH` in `~/.zshenv`, or in `~/.bashrc` if the login shell is bash.
 - Set the [path of the program](configuration.md#executables), such as `/opt/homebrew/bin/tmux`.
+
+### Docker on macOS
+
+Docker on macOS runs containers in a Linux virtual machine. The regular tests do not cover it,
+because the arm64 runners of GitHub cannot start one. The Docker integration tests ran once, with
+Python 3.12 and Colima on macOS 15 (Intel): 20 passed. The other results show these limits:
+
+- A forward that you add to a running session on a remote Mac gets no answer, because the tunnel goes
+  to the address of the container, and macOS cannot reach it. Declare the forward when you create the
+  session. Diavlos then publishes the port.
+- Reverse forwards into Docker sessions need `ss`, which macOS does not have.
 
 ### Remote Docker hosts
 
@@ -128,9 +141,9 @@ examples. The unit suite also runs the custom backend of
 
 - An OpenSSH client older than 10.2. The minimum version is 8.7.
 - An SSH host on another machine.
-- Docker sessions with a caller or a daemon on macOS.
+- Docker sessions with Docker Desktop, or with macOS on arm64.
 - SSHFS mounts of the directories of a macOS caller.
-- macOS on an Intel processor, and versions of macOS older than 26.
+- tmux, dtach, and SSH on versions of macOS older than 26, or on an Intel processor.
 
 ### Continuous integration
 

@@ -55,7 +55,7 @@ flowchart LR
 ## Installation
 
 Diavlos needs Python 3.11 or later and runs on Linux and macOS. It cannot mount caller directories
-onto a macOS host, and Docker on macOS is untested. Windows is not supported. See
+onto a macOS host, and Docker on macOS has limits. Windows is not supported. See
 [Requirements](https://github.com/ipapadop/diavlos/blob/main/docs/requirements.md#supported-platforms).
 
 ```shell

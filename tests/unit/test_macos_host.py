@@ -88,7 +88,7 @@ def test_configured_timeout_has_no_fallback() -> None:
     "command",
     [
         macos_host.record_process_command("$$"),
-        macos_host.match_process_command("$$"),
+        macos_host.match_process_command("$$", "0"),
         macos_host.process_table_command("2", "2"),
         macos_host.seen_now_command(),
         macos_host.still_running_command("boot", 1, "2"),
@@ -149,7 +149,7 @@ def other_session() -> int:
 def test_job_id_of_another_user(other_session: int) -> None:
     """The recorded process has ended, which must not look like a failure to identify it."""
     done = subprocess.run(
-        ["sh", "-c", macos_host.match_process_command(str(other_session))],
+        ["sh", "-c", macos_host.match_process_command(str(other_session), str(os.getuid()))],
         check=True,
         capture_output=True,
         text=True,
@@ -158,6 +158,20 @@ def test_job_id_of_another_user(other_session: int) -> None:
     _boot, _, stat = done.stdout.partition(" ")
     fields = stat.rpartition(")")[2].split()
     assert fields == ["S", *["0"] * 19]
+
+
+@needs_macos
+def test_job_of_another_user(other_session: int) -> None:
+    """A root shell in the session can start one, and it must not look ended."""
+    uid = subprocess.run(
+        ["ps", "-o", "uid=", "-p", str(other_session)], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+    done = subprocess.run(
+        ["sh", "-c", macos_host.match_process_command(str(other_session), uid)], check=False
+    )
+
+    assert done.returncode == 1
 
 
 @needs_macos
