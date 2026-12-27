@@ -433,8 +433,6 @@ async def test_kill_fails_while_alive(
 @pytest.fixture
 def matched_by_another_user(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Have `pgrep -f` also match process 1, as if its command line imitated dtach."""
-    if sys.platform == "darwin":
-        pytest.skip("pgrep selects by user on macOS")
     if Path("/proc/1").stat().st_uid == os.getuid():
         pytest.skip("process 1 belongs to this user")
     pgrep = tmp_path / "pgrep"
@@ -454,6 +452,7 @@ class ShellTransport(LocalTransport):
         return await super().run(shlex.join([self.shell, "-c", self._resolve(command)]))
 
 
+@linux_commands
 @pytest.mark.parametrize("shell", SHELLS)
 @pytest.mark.usefixtures("fast_stop", "matched_by_another_user")
 async def test_kill_ignores_other_users(tmp_path: Path, shell: str) -> None:
@@ -468,6 +467,7 @@ async def test_kill_ignores_other_users(tmp_path: Path, shell: str) -> None:
         assert await DtachRuntime.probe(transport, socket) is RuntimeStatus.ABSENT
 
 
+@linux_commands
 @pytest.mark.parametrize("shell", SHELLS)
 @pytest.mark.usefixtures("fast_stop", "matched_by_another_user")
 def test_kill_signals_own_processes(tmp_path: Path, shell: str) -> None:
@@ -501,6 +501,7 @@ async def test_probe_needs_process_owner(
         await DtachRuntime.probe(ShellTransport(shell), socket)
 
 
+@linux_commands
 @pytest.mark.parametrize("shell", SHELLS)
 @pytest.mark.usefixtures("matched_by_another_user")
 async def test_children_of_other_users(shell: str) -> None:

@@ -18,7 +18,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from diavlos.transport.process import run_process
-from tests.processes import OWN_GROUP, SETSID
+from tests.processes import OWN_GROUP, SETSID, is_running
 
 
 async def test_captures_streams_and_status() -> None:
@@ -68,11 +68,7 @@ async def test_unstartable_program() -> None:
 
 def _exited(pid_file: Path) -> bool:
     """Return whether the process that wrote its ID to a file is gone."""
-    try:
-        os.kill(int(pid_file.read_text()), 0)
-    except ProcessLookupError:
-        return True
-    return False
+    return not is_running(int(pid_file.read_text()))
 
 
 def _sleeper(pid_file: Path) -> list[str]:
@@ -275,7 +271,8 @@ async def main():
     await asyncio.sleep(1)
     task.cancel()
     await asyncio.wait([task])
-    await asyncio.sleep(0.5)  # macOS takes the terminal away once its session leader has ended
+    if sys.platform == "darwin":  # it takes the terminal away once its session leader has ended
+        await asyncio.sleep(0.5)
 asyncio.run(main())
 """
     master, slave = pty.openpty()
@@ -296,6 +293,8 @@ asyncio.run(main())
                 echo = bool(termios.tcgetattr(slave)[3] & termios.ECHO)
             echo_was_off |= not echo
             time.sleep(0.01)
+        with contextlib.suppress(termios.error):
+            echo = bool(termios.tcgetattr(slave)[3] & termios.ECHO)
         assert echo_was_off
         assert echo
         assert caller.returncode == 0

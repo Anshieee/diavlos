@@ -14,6 +14,7 @@ from diavlos.exceptions import (
     MountSetupError,
     TransportError,
 )
+from diavlos.macos_host import IS_MACOS
 from diavlos.transport import Transport
 from diavlos.transport.ssh_transport import operand_host
 
@@ -275,7 +276,7 @@ class SSHFSProvider(MountProvider):
             if the destination runs macOS.
         """
         macos = shlex.quote(f"{self._MACOS_SENTINEL}\\n")
-        checks = [f'if [ "$(uname -s)" = Darwin ]; then printf {macos}; fi']
+        checks = [f"if {IS_MACOS}; then printf {macos}; fi"]
         for command in (*self._required_commands(), *self.unmount_executables):
             command_check = shlex.join(["command", "-v", command])
             sentinel = shlex.quote(f"{self._CAPABILITY_SENTINEL}{command}\\n")

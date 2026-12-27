@@ -16,7 +16,7 @@ from typing import Any, ClassVar
 from diavlos.concurrency import SETTLE_SECONDS
 from diavlos.exceptions import SessionSetupError
 from diavlos.forward.models import ResolvedForward, ResolvedReverseForward
-from diavlos.macos_host import HAS_PROC, kill_sessions_command, timeout_fallback
+from diavlos.macos_host import HAS_PROC, IS_MACOS, kill_sessions_command, timeout_fallback
 from diavlos.mount.models import ResolvedMount
 from diavlos.registry import SessionRegistry
 from diavlos.registry.resources import OwnedResource, ResourceState, parse_owned_resource
@@ -439,8 +439,9 @@ class Runtime(ABC):
         return (
             f"( {timeout_fallback(cls.timeout_executable)}own_uid=$(id -u) || exit 125; "
             # On Linux without `/proc`, a running process would look absent.
-            'if [ ! -r /proc/self/status ]; then [ "$(uname -s)" = Darwin ] || exit 125; '
-            f'{pgrep} -U "$own_uid" {matching}; exit $?; fi; '
+            f"if ! {HAS_PROC}; then {IS_MACOS} || exit 125; "
+            # Without `-a`, it leaves out the processes that Diavlos itself runs in.
+            f'{pgrep} -a -U "$own_uid" {matching}; exit $?; fi; '
             f"own_found=$({pgrep} {matching}) || exit $?; "
             'printf "%s\\n" "$own_found" | { own_rc=1; while read -r own_pid; do '
             'if grep -qs "^Uid:[[:space:]]*${own_uid}[[:space:]]" "/proc/$own_pid/status"; '

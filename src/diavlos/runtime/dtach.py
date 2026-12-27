@@ -16,7 +16,7 @@ from typing import Any
 
 from diavlos.command import Command
 from diavlos.exceptions import SessionSetupError, SessionStateError
-from diavlos.macos_host import timeout_fallback
+from diavlos.macos_host import HAS_PROC, timeout_fallback
 from diavlos.mount.models import ResolvedMount
 from diavlos.private_directory import owned_root_command, private_directory_command
 from diavlos.registry import SessionRegistry
@@ -309,7 +309,9 @@ class DtachRuntime(Runtime):
             f"dtach_pids=$( {processes} ); dtach_rc=$?; "  # `$((` would start arithmetic
             'if [ "$dtach_rc" -eq 1 ]; then exit 0; fi; '
             'if [ "$dtach_rc" -ne 0 ]; then exit "$dtach_rc"; fi; '
-            f'for dtach_pid in $dtach_pids; do {bounded} -P "$dtach_pid"; dtach_rc=$?; '
+            # On macOS, `pgrep` leaves out the shell that Diavlos itself runs in without `-a`.
+            f"dtach_all=; {HAS_PROC} || dtach_all=-a; "
+            f'for dtach_pid in $dtach_pids; do {bounded} $dtach_all -P "$dtach_pid"; dtach_rc=$?; '
             'if [ "$dtach_rc" -gt 1 ]; then exit "$dtach_rc"; fi; done'
         )
         return [int(pid) for pid in output.split()]

@@ -2,7 +2,6 @@
 """Running a child process without blocking the event loop."""
 
 import asyncio
-import ctypes
 import io
 import os
 import signal
@@ -14,6 +13,9 @@ from pathlib import Path
 from typing import Any, cast
 
 from diavlos.concurrency import settled
+
+if sys.platform == "darwin":
+    import ctypes
 
 HANGUP_SECONDS = 1.0
 
@@ -175,11 +177,16 @@ def _kill_session(leader: int) -> None:
         PermissionError: If no process in the group of the leader may be signalled.
     """
     killed: set[int] = set()
+    refused: set[int] = set()
     # Again until none is new, because a process can start another one before it is killed.
     while found := _session_members(leader) - killed:
         for pid in found:
-            with suppress(ProcessLookupError, PermissionError):
+            try:
                 os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            except PermissionError:
+                refused.add(pid)
         killed |= found
     try:
         os.killpg(leader, signal.SIGKILL)
@@ -187,7 +194,7 @@ def _kill_session(leader: int) -> None:
         pass
     except PermissionError:
         # macOS reports this too for a group of processes that were killed but not reaped.
-        if sys.platform != "darwin" or leader not in killed:
+        if leader not in killed - refused:
             raise
 
 
@@ -202,7 +209,8 @@ def _session_members(leader: int) -> set[int]:
         library = ctypes.CDLL(None)
         # Room for processes that start between the two calls.
         pids = (ctypes.c_int * (library.proc_listallpids(None, 0) + 256))()
-        for pid in pids[: max(library.proc_listallpids(pids, ctypes.sizeof(pids)), 0)]:
+        library.proc_listallpids(pids, ctypes.sizeof(pids))
+        for pid in pids:  # zero where unused, also if the call failed
             with suppress(OSError):
                 if pid > 0 and os.getsid(pid) == leader:
                     members.add(pid)

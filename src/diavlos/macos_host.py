@@ -18,6 +18,9 @@ PERL = "/usr/bin/perl"
 HAS_PROC = "[ -r /proc/self/stat ]"
 """Shell test for a host whose processes are read from `/proc`."""
 
+IS_MACOS = '[ "$(uname -s)" = Darwin ]'
+"""Shell test for a host that runs macOS."""
+
 # 310 is getsid. 336 is proc_info, where call 9 is proc_pid_rusage: its version 0 result holds the
 # start of the process at byte 80, in units of a clock that starts at boot and is never set.
 _PROCESSES = r"""
@@ -34,41 +37,46 @@ sub boot {
   return $1;
 }
 sub processes {
-  open(my $ps, "-|", "/bin/ps", @_, "-o", "pid=,ppid=,pgid=,stat=") or die "diavlos: ps: $!\n";
+  open(my $ps, "-|", "/bin/ps", @_, "-o", "pid=,ppid=,pgid=,stat=,uid=") or die "diavlos: ps: $!\n";
   my @found = map { [split] } <$ps>;
   close($ps) or $! == 0 or die "diavlos: ps: $!\n";
   # A list of all processes has this one, so an empty list is a failure.
   @found || $_[0] eq "-p" or die "diavlos: ps listed no process\n";
   return @found;
 }
+sub stat_line {
+  my ($pid, $found) = @_; my ($start, $sid) = (start($pid), sid($pid));
+  return undef if !$found || !defined $start || $sid <= 0;
+  return "$pid (job) S $found->[1] $found->[2] $sid " . "0 " x 15 . "$start\n";
+}
 """
 """Perl functions that read the processes of the host. `processes` returns their ID, parent, group,
-and state."""
+state, and user. `stat_line` renders one as `/proc/<pid>/stat` does, if it can be identified."""
 
 _TIMEOUT = r"""
 use Time::HiRes;
 my $seconds = shift; setpgrp; my $pid = fork; defined $pid or exit 125;
 if (!$pid) { exec { $ARGV[0] } @ARGV; exit 127 }
+for my $name (qw(HUP INT TERM)) { $SIG{$name} = sub { $SIG{$name} = "IGNORE"; kill $name, -$$ } }
 $SIG{ALRM} = sub { $SIG{TERM} = "IGNORE"; kill "TERM", -$$; waitpid($pid, 0); exit 124 };
 Time::HiRes::alarm($seconds); waitpid($pid, 0); exit($? & 127 ? 128 + ($? & 127) : $? >> 8);
 """
 
 _RECORD = r"""
-my $pid = shift; my ($found) = processes("-p", $pid); $found or exit 1;
-my ($start, $sid) = (start($pid), sid($pid)); defined $start && $sid > 0 or exit 1;
-print "$pid (job) S $found->[1] $found->[2] $sid ", "0 " x 15, "$start\n", boot(), "\n";
+my $pid = shift; my $line = stat_line($pid, processes("-p", $pid)) or exit 1;
+print $line, boot(), "\n";
 close(STDOUT) or exit 1;  # as on a full disk
 """
 
 _MATCH = r"""
-my $pid = shift; print boot(), "\n";
+my $pid = shift; print boot(), " ";
 for (1 .. 5) {  # again if the process ends between two looks
   my ($found) = processes("-p", $pid);
-  exit 0 if $found ? $found->[3] =~ /^Z/ : !kill(0, $pid) && $!{ESRCH};
-  my ($start, $sid) = (start($pid), sid($pid));
-  if ($found && defined $start && $sid > 0) {
-    print "$pid (job) S $found->[1] $found->[2] $sid ", "0 " x 15, "$start\n"; exit 0;
+  if ($found && $found->[4] != $>) {  # another user's, so the recorded one has ended
+    print "$pid (other) S ", "0 " x 19, "\n"; exit 0;
   }
+  exit 0 if $found ? $found->[3] =~ /^Z/ : !kill(0, $pid) && $!{ESRCH};
+  if (my $line = stat_line($pid, $found)) { print $line; exit 0 }
   select(undef, undef, undef, 0.05);
 }
 exit 1;
@@ -97,7 +105,11 @@ my ($boot, $seen, @ids) = @ARGV; exit 0 if boot() ne $boot;
 my @found = processes("-ax");
 for my $id (@ids) {
   my @members = grep { sid($_->[0]) == $id } @found or next;
-  my $same = grep { my $start = start($_->[0]); defined $start && $start <= $seen } @members;
+  my %starts = map { $_->[0] => start($_->[0]) } @members;
+  my $same = grep { defined && $_ <= $seen } values %starts;
+  # The kernel tells the start of another user's process only to root.
+  !$same && grep { !defined $starts{$_} && sid($_) == $id } keys %starts
+    and die "diavlos: can't tell whether session $id is the recorded one\n";
   print $same ? "same" : "other", " $id\n";
 }
 """
@@ -170,13 +182,14 @@ def record_process_command(pid: str) -> str:
 
 
 def match_process_command(pid: str) -> str:
-    """Render printing the boot of the host, then a process as `record_process_command` does.
+    """Render printing the boot of the host, a space, and a process as `record_process_command`.
 
     Args:
         pid: Shell text for the process ID.
 
     Returns:
-        The shell command. It prints only the boot if the process has ended, and fails if a process
+        The shell command. It prints only the boot and the space if the process has ended, a line
+        with zeros if the ID now belongs to another user, and fails if a process
         that still runs can't be identified.
     """
     return _perl(_PROCESSES + _MATCH, pid)
@@ -215,7 +228,8 @@ def still_running_command(boot_id: str, seen_at: int, session_ids: str) -> str:
         session_ids: The session IDs, separated by spaces.
 
     Returns:
-        The shell command, which prints nothing after another boot.
+        The shell command, which prints nothing after another boot. It fails if only processes of
+        other users could tell whether a session is the same one.
     """
     return _perl(_PROCESSES + _STILL_RUNNING, shlex.quote(boot_id), str(seen_at), session_ids)
 

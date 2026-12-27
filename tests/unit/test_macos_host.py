@@ -1,7 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """The commands for a macOS host. The tests of the sessions and jobs run them on macOS."""
 
+import contextlib
+import os
+import shlex
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -10,6 +14,7 @@ import pytest
 
 from diavlos import macos_host
 from diavlos.exceptions import TransportError
+from diavlos.runtime.process_sessions import ProcessSessions
 from diavlos.runtime.tmux import TmuxRuntime
 from diavlos.transport import LocalTransport
 from tests.unit.fakes import SHELLS
@@ -45,6 +50,19 @@ def test_timeout_fallback(tmp_path: Path, shell: str, command: str, status: int)
     )
 
     assert done.returncode == status
+
+
+@needs_perl
+def test_timeout_fallback_passes_signals_on() -> None:
+    program = macos_host._perl(
+        macos_host._TIMEOUT, "30", "sh", "-c", shlex.quote("echo; exec sleep 30")
+    )
+    with subprocess.Popen(shlex.split(program), stdout=subprocess.PIPE) as process:
+        assert process.stdout is not None
+        process.stdout.readline()
+        process.terminate()
+
+        assert process.wait(timeout=5) == 128 + signal.SIGTERM
 
 
 def test_installed_timeout_is_used(tmp_path: Path) -> None:
@@ -93,3 +111,59 @@ async def test_failing_perl_ends_no_session(monkeypatch: pytest.MonkeyPatch) -> 
 
     with pytest.raises(TransportError):
         await TmuxRuntime.kill_process_sessions(LocalTransport(), [2**22 + 1], 0)
+
+
+def test_lookup_finds_its_own_ancestors() -> None:
+    """Diavlos can run inside the session that it looks for."""
+    command = TmuxRuntime.own_processes_command("diavlos-test-ances[t]or")
+    script = f"echo $$; {command}; :"  # the last command keeps the shell from becoming the lookup
+
+    done = subprocess.run(
+        ["sh", "-c", macos_host.timeout_fallback("timeout") + script, "diavlos-test-ancestor"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    shell, *found = done.stdout.split()
+    assert shell in found
+
+
+needs_macos = pytest.mark.skipif(sys.platform != "darwin", reason="needs macOS")
+
+
+@pytest.fixture
+def other_session() -> int:
+    """A POSIX session that a process of another user leads."""
+    listed = subprocess.run(
+        ["ps", "-axo", "pid=,uid="], check=True, capture_output=True, text=True
+    ).stdout
+    for pid, uid in (map(int, line.split()) for line in listed.splitlines()):
+        with contextlib.suppress(OSError):
+            if uid != os.getuid() and pid > 0 and os.getsid(pid) == pid:
+                return pid
+    pytest.skip("no process of another user leads a session")
+
+
+@needs_macos
+def test_job_id_of_another_user(other_session: int) -> None:
+    """The recorded process has ended, which must not look like a failure to identify it."""
+    done = subprocess.run(
+        ["sh", "-c", macos_host.match_process_command(str(other_session))],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    _boot, _, stat = done.stdout.partition(" ")
+    fields = stat.rpartition(")")[2].split()
+    assert fields == ["S", *["0"] * 19]
+
+
+@needs_macos
+async def test_unreadable_start_is_not_another_session(other_session: int) -> None:
+    """A retry must not forget a recorded process that only root can look at."""
+    recorded = await ProcessSessions.seen_now(LocalTransport(), [other_session])
+
+    with pytest.raises(TransportError, match="recorded one"):
+        await recorded.still_running(LocalTransport(), "pgrep")

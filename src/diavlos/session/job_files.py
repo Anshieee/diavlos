@@ -51,22 +51,17 @@ if [ -f "$job_dir/pid" ]; then
   job_pid=${job_stat%% *}
   set -- ${job_stat##*) }
   job_group=$3 job_session=$4 job_start=${20}
-  now_stat=
+  now_boot= now_stat=
   if """
     + HAS_PROC
     + r"""; then
     read -r now_boot </proc/sys/kernel/random/boot_id
     { read -r now_stat <"/proc/$job_pid/stat"; } 2>/dev/null
-  elif [ -z "$job_pid" ]; then
-    now_boot=
-  else
-    now_boot=$("""
+  elif [ -n "$job_pid" ]; then
+    now_stat=$("""
     + match_process_command('"$job_pid"')
     + r""") || exit 1
-    case $now_boot in *'
-'*) now_stat=${now_boot#*'
-'} now_boot=${now_boot%%'
-'*} ;; esac
+    now_boot=${now_stat%% *} now_stat=${now_stat#* }
   fi
   if [ "$job_boot" = "$now_boot" ] && [ -n "$now_stat" ]; then
     set -- ${now_stat##*) }
