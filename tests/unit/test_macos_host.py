@@ -155,12 +155,16 @@ def test_job_of_another_user() -> None:
 
 
 @needs_macos
-async def test_unreadable_start_is_not_another_session() -> None:
-    """A retry must not forget a recorded process that only root can look at."""
-    if subprocess.run(["sudo", "-n", "true"], check=False, capture_output=True).returncode != 0:
-        pytest.skip("needs sudo without a password")
-    with subprocess.Popen(["sudo", "-n", "sleep", "5"], start_new_session=True) as root:
-        recorded = await ProcessSessions.seen_now(LocalTransport(), [root.pid])
+async def test_unreadable_start_is_not_another_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A retry must not forget the process of another user, whose start only root can read."""
+    with subprocess.Popen(["sleep", "30"], start_new_session=True) as process:
+        try:
+            recorded = await ProcessSessions.seen_now(LocalTransport(), [process.pid])
+            assert await recorded.still_running(LocalTransport(), "pgrep") == [process.pid]
 
-        with pytest.raises(TransportError, match="recorded one"):
-            await recorded.still_running(LocalTransport(), "pgrep")
+            unreadable = "{ no warnings; *start = sub { return undef } }\n"
+            monkeypatch.setattr(macos_host, "_PROCESSES", macos_host._PROCESSES + unreadable)
+            with pytest.raises(TransportError, match="recorded one"):
+                await recorded.still_running(LocalTransport(), "pgrep")
+        finally:
+            process.kill()
