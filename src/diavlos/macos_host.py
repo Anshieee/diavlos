@@ -146,8 +146,10 @@ _MOUNT_SOURCES = r"""
 use strict; use warnings; use Cwd (); use File::Basename;
 my $size = 2168; my $path = shift;
 # The mount point itself isn't resolved, because its file system can hang.
-my $parent = Cwd::realpath(dirname($path)); exit 1 if !defined $parent;
-$path = ($parent eq "/" ? "" : $parent) . "/" . basename($path);
+if ($path ne "/") {
+  my $parent = Cwd::realpath(dirname($path)); exit 1 if !defined $parent;
+  $path = ($parent eq "/" ? "" : $parent) . "/" . basename($path);
+}
 my $count = syscall(347, 0, 0, 2); $count > 0 or die "diavlos: macOS did not list its mounts\n";
 my $table = "\0" x ($size * ($count + 16));
 $count = syscall(347, $table, length($table), 2);

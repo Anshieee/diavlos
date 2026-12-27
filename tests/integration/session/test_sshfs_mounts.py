@@ -257,7 +257,7 @@ async def test_failed_mount_leaves_nothing(
     sshfs_environment: SSHFSEnvironment,
     diavlos: Diavlos,
 ) -> None:
-    """On macOS, sshfs doesn't exit if it can't mount, and neither does the server that it starts."""
+    """On macOS, an sshfs that can't mount doesn't exit, and neither does the server it started."""
     monkeypatch.setattr(SSHFSProvider, "macos_mount_timeout_seconds", 5)
     token = uuid.uuid4().hex
     target = _target(token)
@@ -572,6 +572,7 @@ async def test_cleanup_interrupted_mount(
     ).strip() != "0"
 
 
+@pytest.mark.docker
 async def test_add_to_running_container(
     request: pytest.FixtureRequest,
     sshfs_environment: SSHFSEnvironment,
@@ -611,6 +612,7 @@ async def test_add_to_running_container(
     assert diavlos.list_sessions(include_incomplete=True) == []
 
 
+@pytest.mark.docker
 async def test_access_mode_survives_restart(
     request: pytest.FixtureRequest,
     sshfs_environment: SSHFSEnvironment,
@@ -645,6 +647,7 @@ async def test_access_mode_survives_restart(
     assert diavlos.list_sessions(include_incomplete=True) == []
 
 
+@pytest.mark.docker
 async def test_late_directory_is_read_only(
     request: pytest.FixtureRequest,
     sshfs_environment: SSHFSEnvironment,

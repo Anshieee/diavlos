@@ -45,7 +45,7 @@ def test_macos_workflow_contract() -> None:
         'python-version: ["3.11", "3.14"]',
         "uv sync --locked",
         "uv run pytest -q",
-        '--run-integration -m "integration and not docker and not sshfs"',
+        '--run-integration -m "integration and not docker"',
         "if: github.event_name != 'release'",
         "! grep '^SKIPPED'",
     ):
