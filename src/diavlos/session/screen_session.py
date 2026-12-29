@@ -55,7 +55,7 @@ class ScreenSession(SpooledSession):
     registry_schema = ScreenSessionData
     runtime_class = ScreenRuntime
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - one argument for each part of the session's identity
         self,
         transport: Transport,
         *,
@@ -123,7 +123,7 @@ class ScreenSession(SpooledSession):
         return session
 
     @classmethod
-    async def create(
+    async def create(  # noqa: PLR0913 - the session factory's arguments mirror the constructor's
         cls,
         transport: Transport,
         registry: SessionRegistry,
@@ -263,7 +263,7 @@ class ScreenSession(SpooledSession):
         )
 
     async def _send_line(self, line: str) -> None:
-        """Type one line into the screen session's shell and press Enter.
+        r"""Type one line into the screen session's shell and press Enter.
 
         Screen `stuff` expands `$`, `^`, and `\\`, so those characters are escaped. Long lines are
         split into chunks because screen drops oversized `stuff` payloads silently.
@@ -273,10 +273,21 @@ class ScreenSession(SpooledSession):
         """
         runtime = cast("type[ScreenRuntime]", self.runtime_class)
         screen_dir = str(runtime.session_directory(self.handle_id))
-        args: list[str] = ["-p", "0"]
-        for chunk in chunk_stuff(line):
-            args.extend(["-X", "stuff", escape_stuff(chunk)])
-        args.extend(["-X", "stuff", "\r"])
-        await self.transport.run(
-            screen_command(screen_dir, self.session_name, *args, executable=runtime.executable)
-        )
+        # One screen call for each chunk: `-X` takes everything after it as one command, so two
+        # `stuff` payloads in one call type nothing while screen still exits 0. The Enter key rides
+        # with the last one.
+        chunks = [escape_stuff(chunk) for chunk in chunk_stuff(line)] or [""]
+        chunks[-1] += "\r"
+        for chunk in chunks:
+            await self.transport.run(
+                screen_command(
+                    screen_dir,
+                    self.session_name,
+                    "-p",
+                    "0",
+                    "-X",
+                    "stuff",
+                    chunk,
+                    executable=runtime.executable,
+                )
+            )

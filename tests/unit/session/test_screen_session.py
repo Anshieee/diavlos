@@ -77,16 +77,19 @@ async def test_run_cmd_uses_private_screendir_and_escaped_chunks(
     result = await screen_session.run_cmd(long_command)
 
     assert result == "Command sent to screen session: test-session"
-    command = mock_transport.run.call_args.args[0]
-    assert "SCREENDIR=" in command
-    assert "/tmp/diavlos-session-test-handle/screen" in command
-    assert "-S 'test-session'" in command or "-S test-session" in command
-    # The dangerous chars must be escaped for screen stuff.
-    assert "\\$HOME\\^" in command
-    # The command is chunked into multiple -X stuff actions.
-    assert command.count("-X stuff") >= 3
-    # It ends by sending a carriage return as a stuff action.
-    assert command.count('-X stuff') >= 4
+    calls = [call.args[0] for call in mock_transport.run.call_args_list]
+    # One screen call for each chunk: `-X` takes everything after it as one command, so two `stuff`
+    # payloads in one call type nothing while screen still exits 0.
+    assert len(calls) >= 2
+    for command in calls:
+        assert "SCREENDIR=" in command
+        assert "/tmp/diavlos-session-test-handle/screen" in command
+        assert "-S 'test-session'" in command or "-S test-session" in command
+        assert command.count("-X") == 1
+        assert "-X stuff" in command
+    # Dangerous characters are escaped for screen stuff; the Enter key rides with the last chunk.
+    assert "\\$HOME\\^" in calls[0]
+    assert calls[-1].endswith("\r'")
 
 
 async def test_interactive_shell_uses_private_screendir(
@@ -177,9 +180,11 @@ async def test_probe_scoped_to_private_screendir(mock_transport: MagicMock) -> N
     status = await ScreenRuntime.probe(connection, "test-session")
 
     command = mock_transport.run.call_args.args[0]
-    assert "SCREENDIR='/tmp/diavlos-session-test-handle/screen'" in command
+    assert "SCREENDIR=/tmp/diavlos-session-test-handle/screen" in command
     assert "-ls" in command
     assert "test-session" in command
+    # A killed session shows as `Dead ???` and still exits 0, so the listing is read as well.
+    assert "(Dead" in command
     assert status.name == "PRESENT"
 
 
@@ -198,6 +203,8 @@ async def test_kill_quits_session_in_private_screendir(mock_transport: MagicMock
     await ScreenRuntime.kill(connection, "test-session")
 
     command = mock_transport.run.call_args.args[0]
-    assert "SCREENDIR='/tmp/diavlos-session-test-handle/screen'" in command
+    assert "SCREENDIR=/tmp/diavlos-session-test-handle/screen" in command
     assert "-X quit" in command
     assert "test-session" in command
+    # The wait stops on a dead socket too, which `screen -ls` still reports as present.
+    assert "(Dead" in command

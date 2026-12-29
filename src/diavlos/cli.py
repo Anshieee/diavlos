@@ -318,9 +318,7 @@ async def create(file: RegistryFile, args: argparse.Namespace) -> int:
             msg = f"The workspace on a remote host must be an absolute path: {workspace!r}"
             raise ValueError(msg)
         options = {"workspace": workspace}
-        if session_type is SessionType.TMUX:
-            options["session_name"] = args.name
-        elif session_type is SessionType.SCREEN:
+        if session_type is SessionType.TMUX or session_type is SessionType.SCREEN:
             options["session_name"] = args.name
         else:
             options["keep_log"] = args.keep_log

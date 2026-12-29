@@ -37,10 +37,10 @@ from .registry.resources import ResourceState
 from .runtime import RuntimeStatus
 from .session import (
     DtachSession,
-    ScreenSession,
     Job,
     JobOutput,
     JobStatus,
+    ScreenSession,
     Session,
     SessionFactory,
     TmuxSession,
@@ -68,7 +68,6 @@ __all__: list[str] = [
     "DiavlosError",
     "DockerSession",
     "DtachSession",
-    "ScreenSession",
     "ForwardCleanupError",
     "ForwardConfigurationError",
     "ForwardSetupError",
@@ -93,6 +92,7 @@ __all__: list[str] = [
     "RuntimeStatus",
     "SSHFSConfig",
     "SSHTransport",
+    "ScreenSession",
     "Session",
     "SessionCleanupError",
     "SessionExecutionError",

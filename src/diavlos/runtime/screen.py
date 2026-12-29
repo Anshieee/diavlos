@@ -14,7 +14,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from diavlos.command import Command
-from diavlos.exceptions import SessionSetupError, SessionStateError
+from diavlos.exceptions import SessionSetupError
 from diavlos.mount.models import ResolvedMount
 from diavlos.private_directory import owned_root_command, private_directory_command
 from diavlos.registry import SessionRegistry
@@ -87,7 +87,9 @@ class ScreenCommand(Command):
         Returns:
             The shell command string.
         """
-        return screen_command(self.screen_dir, self.session_name, *self.args, executable=self.executable)
+        return screen_command(
+            self.screen_dir, self.session_name, *self.args, executable=self.executable
+        )
 
 
 def screen_command(
@@ -185,7 +187,7 @@ class ScreenRuntime(Runtime):
     _version_pattern = re.compile(r"([0-9]+)\.([0-9]+)")
     _invalid_session_name = re.compile(r"[\s\x00-\x1f\x7f/\\]")
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - one argument for each part of the runtime's identity
         self,
         transport: Transport,
         registry: SessionRegistry,
@@ -280,7 +282,8 @@ class ScreenRuntime(Runtime):
         A version that names no `<major>.<minor>` is accepted.
 
         Raises:
-            SessionSetupError: If screen is older than `minimum_version` or the version can't be read.
+            SessionSetupError: If screen is older than `minimum_version`, or its version
+                can't be read.
         """
         try:
             version = await self.transport.run(f"{shlex.quote(self.executable)} --version 2>&1")
@@ -307,7 +310,9 @@ class ScreenRuntime(Runtime):
             msg = f"screen {minimum} or newer is required, found {found[0]}.{found[1]}"
             raise SessionSetupError(msg)
 
-    async def acquire(self, handle_id: str, mounts: Sequence[ResolvedMount]) -> str:
+    async def acquire(
+        self, handle_id: str, mounts: Sequence[ResolvedMount]  # noqa: ARG002 - screen mounts nothing
+    ) -> str:
         """Create the private SCREENDIR and start the detached screen session.
 
         Args:
@@ -376,12 +381,16 @@ class ScreenRuntime(Runtime):
             f"SCREENDIR={shlex.quote(connection.screen_dir)} "
             f"{timeout} {shlex.quote(cls.executable)} -ls {shlex.quote(locator)}"
         )
-        # `screen -ls` exits 0 when a session matches and 1 when none match.
+        # `screen -ls` exits 0 when a session matches and 1 when none match. A session whose
+        # process was killed shows as `Dead ???` and still exits 0, so the listing is read too:
+        # a dead socket is absent.
         command = (
-            f"if {listed} >/dev/null 2>&1; then printf {present}; "
-            f"else screen_status=$?; "
+            f"screen_listing=$({listed} 2>&1); screen_status=$?; "
             f'if [ "$screen_status" -eq 1 ]; then printf {absent}; '
-            'else exit "$screen_status"; fi; fi'
+            'elif [ "$screen_status" -ne 0 ]; then exit "$screen_status"; '
+            'else case "$screen_listing" in '
+            f"*'(Dead'*) printf {absent};; *) printf {present};; esac; fi"
+
         )
         status = (await connection.transport.run(command)).strip()
         if status == cls._present_sentinel:
@@ -433,7 +442,8 @@ class ScreenRuntime(Runtime):
         )
         return (
             "screen_polls=0; "
-            f"while {listed} >/dev/null 2>&1; do "
+            f"while screen_listing=$({listed} 2>&1); do "
+            "case \"$screen_listing\" in *'(Dead'*) break;; esac; "
             'if [ "$screen_polls" -ge 20 ]; then '
             f"echo 'screen session did not exit: {locator}' >&2; exit 1; fi; "
             "sleep 0.1; screen_polls=$((screen_polls + 1)); done"
