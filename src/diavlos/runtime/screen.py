@@ -425,6 +425,48 @@ class ScreenRuntime(Runtime):
         )
 
     @classmethod
+    async def _find_process_sessions(cls, data: dict[str, Any], transport: Transport) -> list[int]:
+        """Return the ID of the POSIX session of each window's shell.
+
+        screen gives each window a terminal of its own, so the shell in it leads a session whose ID
+        is that shell's process ID. The screen process that owns the session is read from the name
+        of the one socket in the private SCREENDIR, and the shells are its children. A dead session
+        is left out, because another process can have its ID by now.
+
+        Args:
+            data: The session data from the registry record.
+            transport: The transport reaching the destination host.
+
+        Returns:
+            A session ID for each window; empty if the screen session is absent.
+
+        Raises:
+            TransportError: If the host has no `pgrep`, or the lookup fails.
+        """
+        connection = await cls.connect(data, transport)
+        locator = cls.recorded_locator(data)
+        if await cls.probe(connection, locator) is RuntimeStatus.ABSENT:
+            return []
+        # Checked first, because the shells can't be found once screen is gone.
+        available = f"command -v {shlex.quote(cls.pgrep_executable)} >/dev/null"
+        missing = shlex.quote(
+            f"diavlos: {cls.pgrep_executable} is needed to kill child processes; "
+            "use kill_children=False to leave them running"
+        )
+        bounded = f"{shlex.quote(cls.timeout_executable)} {cls._runtime_timeout_seconds}"
+        command = (
+            f"if {available}; then "
+            f"screen_pid=; for screen_socket in {shlex.quote(connection.screen_dir)}/*.sock; do "
+            '[ -e "$screen_socket" ] || continue; '
+            "screen_socket=${screen_socket##*/}; screen_pid=${screen_socket%%.*}; break; done; "
+            '[ -n "$screen_pid" ] || exit 0; '
+            f'{bounded} {shlex.quote(cls.pgrep_executable)} -P "$screen_pid"; '
+            f"else printf '%s\n' {missing} >&2; exit 1; fi"
+        )
+        output = await transport.run(command)
+        return [int(pid) for pid in output.split()]
+
+    @classmethod
     def _wait_absent_command(cls, connection: ScreenConnection, locator: str) -> str:
         """Render a command that waits until the screen session is absent.
 
