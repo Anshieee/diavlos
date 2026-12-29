@@ -311,7 +311,9 @@ class ScreenRuntime(Runtime):
             raise SessionSetupError(msg)
 
     async def acquire(
-        self, handle_id: str, mounts: Sequence[ResolvedMount]  # noqa: ARG002 - screen mounts nothing
+        self,
+        handle_id: str,
+        mounts: Sequence[ResolvedMount],  # noqa: ARG002 - screen mounts nothing
     ) -> str:
         """Create the private SCREENDIR and start the detached screen session.
 
@@ -390,7 +392,6 @@ class ScreenRuntime(Runtime):
             'elif [ "$screen_status" -ne 0 ]; then exit "$screen_status"; '
             'else case "$screen_listing" in '
             f"*'(Dead'*) printf {absent};; *) printf {present};; esac; fi"
-
         )
         status = (await connection.transport.run(command)).strip()
         if status == cls._present_sentinel:

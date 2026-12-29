@@ -237,10 +237,7 @@ class ScreenSession(SpooledSession):
             capture_file,
             executable=runtime.executable,
         )
-        command = (
-            f"{hardcopy} && sleep 0.1 && "
-            f"tail -n {count} -- {shlex.quote(capture_file)}"
-        )
+        command = f"{hardcopy} && sleep 0.1 && tail -n {count} -- {shlex.quote(capture_file)}"
         try:
             return await self.transport.run(command)
         except Exception as exc:
